@@ -33,6 +33,13 @@ export type PluginEntry = {
     builds: Partial<Record<Harness, string>>;
     /** export 한 하네스 (slcode plugin export) — 리빌드 때 다시 쓰고, remove 때 해제한다 */
     exports?: ExportHarness[];
+    /** 내장 플러그인만 — 원본 폴더. config.json 에는 이 칸이 없다 (ticket slcode-builtin-orchestrate) */
+    dir?: string;
+};
+/** 내장 플러그인 하나 — 쓰는 쪽(slcode)의 배포물 안 폴더를 설치하지 않고 PluginEntry 꼴로 본다. 디스크에 쓰지 않는다 */
+export type BuiltinEntry = PluginEntry & {
+    name: string;
+    dir: string;
 };
 /** plugins 의 키 순서가 설치 순서 — 지시문을 이 순서로 잇는다. profiles 는 slcode 의 사용자 프로필(slcode profiles.ts) — 여기서는 그대로 둔다 */
 export type AgentConfig = {
@@ -97,6 +104,14 @@ export declare function setPlugin(name: string, assignments: string[], stateDir?
     build: string;
     exports?: ExportResult[];
 }>;
+/** builtinRoot 아래 폴더마다 하나 — 이름순. 읽지 못하는 폴더, 애드온, 폴더 이름과 manifest 이름이 다른 것은 뺀다 (ticket slcode-builtin-orchestrate).
+ *  해시는 부를 때마다 센다 — 소스 체크아웃에서 고친 내용이 다음 세션에 바로 실린다 */
+export declare function builtinPlugins(builtinRoot?: string): BuiltinEntry[];
+/** 세션에 실을 수 있는 플러그인 이름 (sessionEntries 순서) — builtin 은 내장. 세션 구성 창이 꺼진 것까지 보인다 (ticket slcode-session-config-session-tab) */
+export declare function sessionCandidates(stateDir?: string, builtinRoot?: string): {
+    name: string;
+    builtin: boolean;
+}[];
 export type PluginRow = {
     name: string;
     version: string;
@@ -104,6 +119,8 @@ export type PluginRow = {
     lost: Record<Harness, string[]>;
     source: string;
     installedAt: number;
+    /** slcode 배포물에 든 내장 플러그인 — 설치하지 않았으므로 reports·exports 가 없고 값은 manifest 기본값이다 (ticket slcode-builtin-orchestrate) */
+    builtin?: true;
     /** on 은 사용자 설정(기본 설정 기준) — when 은 조건 글(whenText)이고 세션마다 따로 본다. 기본 빌드·export 판은 param·env 가 없는 것으로 판단한다. needs 는 조건 when part 의 대상 — 관리 화면이 대상이 꺼진 part 를 비활성으로 보인다 */
     parts: {
         name: string;
@@ -131,7 +148,7 @@ export type PluginRow = {
     exported: Partial<Record<ExportHarness, ExportReport | null>>;
 };
 /** 설치 목록 — 기본 설정 기준의 part·옵션 값과 마지막 빌드 보고 */
-export declare function listPlugins(stateDir?: string): PluginRow[];
+export declare function listPlugins(stateDir?: string, builtinRoot?: string): PluginRow[];
 /** 베이스가 없어 어디에도 실리지 않는 애드온 — 옛 사본이 베이스를 지웠을 때 남는다. 베이스를 다시 add 하면 돌아온다 */
 export declare function orphanAddons(stateDir?: string): {
     name: string;
@@ -139,7 +156,7 @@ export declare function orphanAddons(stateDir?: string): {
     base: string;
 }[];
 /** 합친 manifest — slcode 프로필이 애드온의 part·옵션 값을 받을 때 쓴다 */
-export declare function pluginManifest(ap: AgentPaths, c: AgentConfig, name: string): Manifest;
+export declare function pluginManifest(ap: AgentPaths, c: AgentConfig, name: string, builtinRoot?: string): Manifest;
 /** 빌드한 js/ts 훅의 보고 줄 — 빼거나 고칠 것과 하네스별 tsc 검사 경고 (ticket slcode-agent-plugin-script-portable). build 는 Claude 빌드(스크립트는 거기서 묶는다).
  *  CLI 의 add·set 이 stderr 에, 웹 관리 화면이 플러그인 칸에 보인다. 경고일 뿐 빌드는 그대로 */
 export declare function scriptWarnings(name: string, build: string, stateDir?: string): Promise<string[]>;
@@ -184,16 +201,20 @@ export type SessionPlugins = {
         args: string[];
     };
 };
-/** 세션 단위 설정 값 — 플러그인 이름별 (slcode-session-profile 이 meta 에 채운다) */
-export type SessionValues = Record<string, Values | undefined>;
+/** 세션 단위 설정 값 — 플러그인 이름별 (slcode-session-profile 이 meta 에 채운다). on 은 이 세션만의 싣기 — 있으면 프로필보다 우선, 없으면 프로필을 따른다 (ticket slcode-session-config-session-tab) */
+export type SessionValues = Record<string, (Values & {
+    on?: boolean;
+}) | undefined>;
+/** 그 플러그인을 이 세션에 싣는가 — 세션의 on, 없으면 프로필(없으면 모두) */
+export declare const sessionLoads: (session: SessionValues, profile: PluginLayer | undefined, name: string) => boolean;
 /** 세션 인자 (slcode new --param, ticket slcode-agent-plugin-part-when) — part 조건 when 이 본다. 플러그인 모두에 같다 */
 export type SessionParams = Record<string, string>;
 /** Claude 가 플러그인 데이터 폴더로 쓰는 곳 — <설정 폴더>/plugins/data/<이름>-inline (SDK 로 실은 플러그인의 출처는 inline) */
 export declare function claudeDataDir(name: string, env: NodeJS.ProcessEnv): string;
 /** 세션을 띄울 때 — 설치한 플러그인마다 그 하네스의 빌드를 만들고(있으면 다시 쓰고) 세션 폴더에 링크를 건다. 싣지 못한 것은 notes 에.
  *  Codex 는 링크로 빌드를 정리에서 지킬 뿐, 넘기는 경로는 빌드 폴더 그대로다 (빌드 안의 경로 변수를 이미 그 경로로 바꿨다).
- *  프로필이 있으면 그 프로필이 싣는 플러그인만, 설정 값은 기본 설정 < 프로필 < 세션 (ticket slcode-session-profile). params 는 세션 인자 — 켠 part 의 조건 when 이 본다. env 도 그대로 조건이 보고, manifest env 는 보지 않는다(part 가 자기 조건을 스스로 켤 수 있다, ticket slcode-agent-plugin-part-when-part) */
-export declare function loadSessionPlugins(sessionDir: string, env: NodeJS.ProcessEnv, session?: SessionValues, stateDir?: string, harness?: SessionHarness, profile?: PluginLayer, params?: SessionParams): SessionPlugins;
+ *  세션의 on 이 있으면 그것, 없으면 프로필이 싣는 플러그인만(sessionLoads), 설정 값은 기본 설정 < 프로필 < 세션 (ticket slcode-session-profile). params 는 세션 인자 — 켠 part 의 조건 when 이 본다. env 도 그대로 조건이 보고, manifest env 는 보지 않는다(part 가 자기 조건을 스스로 켤 수 있다, ticket slcode-agent-plugin-part-when-part) */
+export declare function loadSessionPlugins(sessionDir: string, env: NodeJS.ProcessEnv, session?: SessionValues, stateDir?: string, harness?: SessionHarness, profile?: PluginLayer, params?: SessionParams, builtinRoot?: string): SessionPlugins;
 /** 다시 싣기 — 실은 플러그인의 링크를 지금 설정의 빌드로 바꾼다. 지운 플러그인은 링크를 뗀다. SDK reloadPlugins()·Codex skills/extraRoots/set 은 부른 쪽이 한다.
  *  later 는 이 세션에 반영되지 않아 새 세션부터인 것 (지시문·env·session.json·Codex 의 MCP·bin 이 바뀐 플러그인, 세션 뒤에 설치한 플러그인).
  *  Codex 는 skill 만 다시 싣는다 — 기동 때의 빌드는 <이름> 링크로 남기고(MCP·bin 이 아직 그것을 쓴다) 새 빌드는 <이름>@skills 링크로 지킨다. roots 는 새 extra root 들 */
@@ -201,7 +222,7 @@ export type Later = {
     name: string;
     what: ('instructions' | 'env' | 'session.json' | 'mcp' | 'bin' | 'installed')[];
 };
-export declare function reloadSessionPlugins(sessionDir: string, loaded: Loaded[], env: NodeJS.ProcessEnv, session?: SessionValues, stateDir?: string, harness?: SessionHarness, profile?: PluginLayer, params?: SessionParams): {
+export declare function reloadSessionPlugins(sessionDir: string, loaded: Loaded[], env: NodeJS.ProcessEnv, session?: SessionValues, stateDir?: string, harness?: SessionHarness, profile?: PluginLayer, params?: SessionParams, builtinRoot?: string): {
     loaded: Loaded[];
     later: Later[];
     removed: string[];
@@ -209,7 +230,7 @@ export declare function reloadSessionPlugins(sessionDir: string, loaded: Loaded[
     notes: string[];
 };
 /** 지금 설정으로 빌드하면 나올 식별자 — 세션이 실은 것과 다르면 다시 실을 것이 있다. 빌드하지 않는다 */
-export declare function currentBuilds(session?: SessionValues, stateDir?: string, harness?: SessionHarness, profile?: PluginLayer, params?: SessionParams, env?: NodeJS.ProcessEnv): Record<string, string | null>;
+export declare function currentBuilds(session?: SessionValues, stateDir?: string, harness?: SessionHarness, profile?: PluginLayer, params?: SessionParams, env?: NodeJS.ProcessEnv, builtinRoot?: string): Record<string, string | null>;
 /** 세션이 닫힐 때 — 링크를 떼어 그 빌드를 정리 대상으로 */
 export declare function unlinkSessionPlugins(sessionDir: string): void;
 /** 아무도 가리키지 않는 오래된 빌드를 지운다 — config 의 마지막 빌드, 세션 폴더의 링크, export/ 아래 링크가 가리키는 것은 남긴다.

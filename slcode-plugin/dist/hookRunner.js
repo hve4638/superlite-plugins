@@ -296,7 +296,7 @@ export class HookRunner {
     }
     startCompleter(p) {
         const init = { slcodeHooks: true, role: 'complete', methods: METHODS, matchers: MATCHER_EVENTS, vars: { harness: this.opts.harness ?? 'claude' }, scripts: [], commands: p.commands.map((c) => ({ name: c.name, src: c.src, js: path.join(p.dir, c.js) })), states: {}, completeMax: COMPLETE_MAX };
-        const w = new Worker(WORKER_URL, { workerData: init, execArgv: [...process.execArgv, '--enable-source-maps'] });
+        const w = new Worker(WORKER_URL, { workerData: init, execArgv: [...process.execArgv, '--enable-source-maps'], ...(this.opts.env ? { env: this.opts.env } : {}) });
         let settle = () => { };
         const cp = { worker: w, ready: new Promise((r) => { settle = r; }), pending: new Map() };
         p.completer = cp;
@@ -356,7 +356,7 @@ export class HookRunner {
             commands: p.commands.map((c) => ({ name: c.name, src: c.src, js: path.join(p.dir, c.js) })),
             states: Object.fromEntries([...p.states].map(([k, m]) => [k, Object.fromEntries([...m].map(([kk, j]) => [kk, JSON.parse(j)]))])),
         };
-        const w = new Worker(WORKER_URL, { workerData: init, execArgv: [...process.execArgv, '--enable-source-maps'] });
+        const w = new Worker(WORKER_URL, { workerData: init, execArgv: [...process.execArgv, '--enable-source-maps'], ...(this.opts.env ? { env: this.opts.env } : {}) });
         p.worker = w;
         let settle = () => { };
         p.ready = new Promise((r) => { settle = r; });

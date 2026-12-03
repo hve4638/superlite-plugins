@@ -9,7 +9,7 @@ import { defaultStateDir } from './paths.js';
 import { PLUGIN_VERSION } from './launcher.js';
 const print = (o) => console.log(JSON.stringify(o, null, 2));
 /** plugin 하위 명령 하나. usage 는 인자가 틀렸을 때 부른다(돌아오지 않는다). tag 는 stderr 경고 줄의 머리 */
-export async function pluginCommand(sub, args, flags, dir, usage, tag = 'slcode-plugin') {
+export async function pluginCommand(sub, args, flags, dir, usage, tag = 'slcode-plugin', builtinRoot) {
     const err = (msg) => console.error(`[${tag}] ${msg}`);
     /** 빌드한 js/ts 훅의 보고 — 빼거나 고칠 것과 하네스별 tsc 검사 경고를 stderr 에 (ticket slcode-agent-plugin-script-portable). 경고일 뿐 빌드는 그대로 */
     const scriptReport = async (name, build) => {
@@ -68,7 +68,7 @@ export async function pluginCommand(sub, args, flags, dir, usage, tag = 'slcode-
     }
     if (sub !== 'list')
         usage('plugin add|update|remove|set|list|export');
-    const rows = listPlugins(dir);
+    const rows = listPlugins(dir, builtinRoot);
     if (flags.json) {
         print(rows);
         return;
@@ -84,6 +84,10 @@ export async function pluginCommand(sub, args, flags, dir, usage, tag = 'slcode-
             const rep = r.reports[h];
             return rep ? `  ${h} build ${rep.build}  instructions ${rep.instructions.used.length}${[rep.overridden.length && `overridden ${rep.overridden.join('; ')}`, rep.dropped.length && `dropped ${rep.dropped.join('; ')}`, rep.lost.length && `lost ${rep.lost.join('; ')}`].filter(Boolean).map((x) => ` · ${x}`).join('')}` : `  ${h} build -`;
         };
+        if (r.builtin) { // 설치하지 않은 내장 플러그인 — 빌드·export 기록이 없다. 켜고 끄기는 프로필 (ticket slcode-builtin-orchestrate)
+            console.log([`${r.name} ${r.version}  ${r.grade}  builtin`, `  parts    ${r.parts.map((x) => `${x.name}${x.required ? '(required)' : ''} ${x.on ? 'on' : 'off'}${x.when ? ` (when ${x.when})` : ''}`).join(' · ') || '-'}`, ...(r.options.length ? [`  options  ${r.options.map((o) => `${o.name}=${JSON.stringify(o.value)}`).join(' · ')}`] : []), ...lost.map(([h, l]) => `  lost in ${h}: ${l.join('; ')}`)].join('\n'));
+            continue;
+        }
         console.log([
             `${r.name} ${r.version}  ${r.grade}`,
             `  parts    ${r.parts.map((x) => `${x.name}${x.required ? '(required)' : ''} ${x.on ? 'on' : 'off'}${x.addon ? ` (addon ${x.addon})` : ''}${x.when ? ` (when ${x.when})` : ''}`).join(' · ') || '-'}`,

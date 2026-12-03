@@ -383,14 +383,47 @@ export async function setPlugin(name, assignments, stateDir, env = process.env) 
     gcBuilds(stateDir);
     return r;
 }
+/** builtinRoot 아래 폴더마다 하나 — 이름순. 읽지 못하는 폴더, 애드온, 폴더 이름과 manifest 이름이 다른 것은 뺀다 (ticket slcode-builtin-orchestrate).
+ *  해시는 부를 때마다 센다 — 소스 체크아웃에서 고친 내용이 다음 세션에 바로 실린다 */
+export function builtinPlugins(builtinRoot) {
+    if (!builtinRoot)
+        return [];
+    let names;
+    try {
+        names = fs.readdirSync(builtinRoot).sort();
+    }
+    catch {
+        return [];
+    }
+    const out = [];
+    for (const name of names) {
+        const dir = path.join(builtinRoot, name);
+        try {
+            const m = readManifest(dir);
+            if (m.name !== name)
+                continue;
+            out.push({ name, dir, version: m.version, hash: sourceHash(dir, m), source: dir, installedAt: 0, ...compat(dir, m), values: {}, builds: {} });
+        }
+        catch { }
+    }
+    return out;
+}
+/** 세션에 실을 후보 — 설치한 이름에 가려지지 않은 내장(이름순) 뒤에 설치한 것(설치 순서). 설치한 쪽이 뒤라 지시문·session.json 에서 내장 값을 덮는다 */
+function sessionEntries(c, builtinRoot) {
+    return [...builtinPlugins(builtinRoot).filter((b) => !c.plugins[b.name]).map((b) => [b.name, b]), ...Object.entries(c.plugins)];
+}
+/** 세션에 실을 수 있는 플러그인 이름 (sessionEntries 순서) — builtin 은 내장. 세션 구성 창이 꺼진 것까지 보인다 (ticket slcode-session-config-session-tab) */
+export function sessionCandidates(stateDir, builtinRoot) {
+    return sessionEntries(readConfig(agentPaths(stateDir)), builtinRoot).map(([name, e]) => ({ name, builtin: !!e.dir }));
+}
 /** 설치 목록 — 기본 설정 기준의 part·옵션 값과 마지막 빌드 보고 */
-export function listPlugins(stateDir) {
+export function listPlugins(stateDir, builtinRoot) {
     const ap = agentPaths(stateDir);
     const config = readConfig(ap);
-    return Object.entries(config.plugins).map(([name, e]) => {
+    return sessionEntries(config, builtinRoot).map(([name, e]) => {
         let s = null;
         try {
-            s = assemble(ap, name, e, config.addons);
+            s = assemble(ap, name, e, e.dir ? {} : config.addons);
         }
         catch { }
         const m = s?.m ?? null;
@@ -416,7 +449,7 @@ export function listPlugins(stateDir) {
             }
         }
         return {
-            name, version: e.version, grade: e.grade, lost: e.lost, source: e.source, installedAt: e.installedAt,
+            name, version: e.version, grade: e.grade, lost: e.lost, source: e.source, installedAt: e.installedAt, ...(e.dir ? { builtin: true } : {}),
             parts: m ? Object.entries(m.parts).map(([k, p]) => ({ name: k, on: r.parts[k], required: p.required, default: p.default, when: p.when ? whenText(p.when) : null, needs: Object.keys(p.when?.part ?? {}), addon: s?.owners[k] ?? null })) : [],
             options: m ? Object.entries(m.options).map(([k, o]) => ({ name: k, type: o.type, value: r.options[k], default: o.default, label: o.label ?? null })) : [],
             reports, addons: s?.addons ?? [], exports: e.exports ?? [], exported,
@@ -429,8 +462,11 @@ export function orphanAddons(stateDir) {
     return Object.entries(c.addons ?? {}).filter(([n]) => !rootOf(n, c, c.addons)).map(([name, a]) => ({ name, version: a.version, base: a.base }));
 }
 /** 합친 manifest — slcode 프로필이 애드온의 part·옵션 값을 받을 때 쓴다 */
-export function pluginManifest(ap, c, name) {
-    return assemble(ap, name, c.plugins[name], c.addons).m;
+export function pluginManifest(ap, c, name, builtinRoot) {
+    const e = sessionEntries(c, builtinRoot).find(([n]) => n === name)?.[1];
+    if (!e)
+        throw new Error(`no agent plugin ${name}`);
+    return assemble(ap, name, e, e.dir ? {} : c.addons).m;
 }
 /** 빌드한 js/ts 훅의 보고 줄 — 빼거나 고칠 것과 하네스별 tsc 검사 경고 (ticket slcode-agent-plugin-script-portable). build 는 Claude 빌드(스크립트는 거기서 묶는다).
  *  CLI 의 add·set 이 stderr 에, 웹 관리 화면이 플러그인 칸에 보인다. 경고일 뿐 빌드는 그대로 */
@@ -462,6 +498,8 @@ export async function scriptWarnings(name, build, stateDir) {
             lines.push(...ws.map((w) => `  ${h === 'codex' ? 'codex export' : h}: ${w}`));
     return lines;
 }
+/** 그 플러그인을 이 세션에 싣는가 — 세션의 on, 없으면 프로필(없으면 모두) */
+export const sessionLoads = (session, profile, name) => session[name]?.on ?? (!profile || loadsPlugin(profile, name));
 /** Claude 가 플러그인 데이터 폴더로 쓰는 곳 — <설정 폴더>/plugins/data/<이름>-inline (SDK 로 실은 플러그인의 출처는 inline) */
 export function claudeDataDir(name, env) {
     const config = env.CLAUDE_CONFIG_DIR || path.join(env.HOME || os.homedir(), '.claude');
@@ -470,8 +508,8 @@ export function claudeDataDir(name, env) {
 /** 플러그인 하나의 지금 빌드 — 기본 설정 < 프로필 < 세션 값. Claude 는 지시문의 경로 변수를 세션 링크 경로로 바꾼다 (Claude 는 지시문을 치환하지 않는다).
  *  Codex 빌드는 이미 바꿨다 — 데이터 폴더만 만든다 */
 function plan(ap, name, e, link, layers, env, harness = 'claude', params = {}) {
-    const inst = path.join(ap.installed, name);
-    const s = assemble(ap, name, e);
+    const inst = e.dir ?? path.join(ap.installed, name);
+    const s = assemble(ap, name, e, e.dir ? {} : undefined);
     const m = s.m;
     const b = ensureBuild(ap.build, inst, m, resolveValues(m, [s.values, ...layers], params, env), s.hash, harness);
     const leftOut = leftOutNotes(name, s);
@@ -505,8 +543,8 @@ function relink(link, target) {
 }
 /** 세션을 띄울 때 — 설치한 플러그인마다 그 하네스의 빌드를 만들고(있으면 다시 쓰고) 세션 폴더에 링크를 건다. 싣지 못한 것은 notes 에.
  *  Codex 는 링크로 빌드를 정리에서 지킬 뿐, 넘기는 경로는 빌드 폴더 그대로다 (빌드 안의 경로 변수를 이미 그 경로로 바꿨다).
- *  프로필이 있으면 그 프로필이 싣는 플러그인만, 설정 값은 기본 설정 < 프로필 < 세션 (ticket slcode-session-profile). params 는 세션 인자 — 켠 part 의 조건 when 이 본다. env 도 그대로 조건이 보고, manifest env 는 보지 않는다(part 가 자기 조건을 스스로 켤 수 있다, ticket slcode-agent-plugin-part-when-part) */
-export function loadSessionPlugins(sessionDir, env, session = {}, stateDir, harness = 'claude', profile, params = {}) {
+ *  세션의 on 이 있으면 그것, 없으면 프로필이 싣는 플러그인만(sessionLoads), 설정 값은 기본 설정 < 프로필 < 세션 (ticket slcode-session-profile). params 는 세션 인자 — 켠 part 의 조건 when 이 본다. env 도 그대로 조건이 보고, manifest env 는 보지 않는다(part 가 자기 조건을 스스로 켤 수 있다, ticket slcode-agent-plugin-part-when-part) */
+export function loadSessionPlugins(sessionDir, env, session = {}, stateDir, harness = 'claude', profile, params = {}, builtinRoot) {
     const ap = agentPaths(stateDir);
     const links = path.join(sessionDir, SESSION_LINKS);
     fs.rmSync(links, { recursive: true, force: true }); // 지난 기동의 링크 — 지운 플러그인이 남지 않게
@@ -516,7 +554,7 @@ export function loadSessionPlugins(sessionDir, env, session = {}, stateDir, harn
         refreshLauncher(ap, config);
     }
     catch { } // 훅 명령의 런처 — 세션을 막지 않는다
-    const entries = Object.entries(config.plugins).filter(([name]) => !profile || loadsPlugin(profile, name));
+    const entries = sessionEntries(config, builtinRoot).filter(([name]) => sessionLoads(session, profile, name));
     if (!entries.length)
         return out;
     fs.mkdirSync(links, { recursive: true, mode: 0o700 });
@@ -550,9 +588,9 @@ export function loadSessionPlugins(sessionDir, env, session = {}, stateDir, harn
     out.append = texts.join('\n\n');
     return out;
 }
-export function reloadSessionPlugins(sessionDir, loaded, env, session = {}, stateDir, harness = 'claude', profile, params = {}) {
+export function reloadSessionPlugins(sessionDir, loaded, env, session = {}, stateDir, harness = 'claude', profile, params = {}, builtinRoot) {
     const ap = agentPaths(stateDir);
-    const plugins = readConfig(ap).plugins;
+    const plugins = Object.fromEntries(sessionEntries(readConfig(ap), builtinRoot));
     const links = path.join(sessionDir, SESSION_LINKS);
     const later = [], removed = [], next = [], roots = [], notes = [];
     // Codex 빌드의 값엔 빌드 폴더 경로가 박혀 있다 — 견줄 때는 다시 변수로
@@ -560,7 +598,7 @@ export function reloadSessionPlugins(sessionDir, loaded, env, session = {}, stat
     for (const old of loaded) {
         const link = path.join(links, old.name);
         const e = plugins[old.name];
-        if (!e || (profile && !loadsPlugin(profile, old.name))) {
+        if (!e || !sessionLoads(session, profile, old.name)) {
             fs.rmSync(link, { force: true });
             fs.rmSync(`${link}@skills`, { force: true });
             removed.push(old.name);
@@ -601,19 +639,19 @@ export function reloadSessionPlugins(sessionDir, loaded, env, session = {}, stat
         next.push({ ...p, instructions: old.instructions, env: old.env, settings: old.settings, ...(old.codex ? { codex: { ...old.codex, skills: p.codex?.skills ?? null } } : {}) });
     }
     for (const name of Object.keys(plugins))
-        if (!loaded.some((l) => l.name === name) && (!profile || loadsPlugin(profile, name)))
+        if (!loaded.some((l) => l.name === name) && sessionLoads(session, profile, name))
             later.push({ name, what: ['installed'] });
     return { loaded: next, later, removed, roots, notes };
 }
 /** 지금 설정으로 빌드하면 나올 식별자 — 세션이 실은 것과 다르면 다시 실을 것이 있다. 빌드하지 않는다 */
-export function currentBuilds(session = {}, stateDir, harness = 'claude', profile, params = {}, env = {}) {
+export function currentBuilds(session = {}, stateDir, harness = 'claude', profile, params = {}, env = {}, builtinRoot) {
     const ap = agentPaths(stateDir);
     const out = {};
-    for (const [name, e] of Object.entries(readConfig(ap).plugins)) {
-        if (profile && !loadsPlugin(profile, name))
+    for (const [name, e] of sessionEntries(readConfig(ap), builtinRoot)) {
+        if (!sessionLoads(session, profile, name))
             continue;
         try {
-            const s = assemble(ap, name, e);
+            const s = assemble(ap, name, e, e.dir ? {} : undefined);
             out[name] = buildId(valuesString(resolveValues(s.m, [s.values, profile && profileValues(profile, name), session[name]], params, env)), s.hash, harness);
         }
         catch {

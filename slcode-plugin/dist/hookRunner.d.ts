@@ -103,6 +103,9 @@ export type RunnerOpts = {
     harness?: 'claude' | 'codex';
     /** 세션 인자 — hook.session.params (ticket slcode-agent-plugin-part-when). slcode core 가 주고, export 의 중간 프로세스는 주지 않는다({}) */
     params?: Record<string, string>;
+    /** worker 의 process.env — 훅·명령의 exec 가 물려받는다. slcode core 는 세션 env(PATH 앞의 그 판 bin/slcode·SLCODE_SESSION_ID·SLCODE_PARENT_ID 등, 에이전트의 셸·flow 스크립트와 같다)를 준다
+     *  (ticket slcode-builtin-orchestrate — /roleas 가 명령 안에서 `slcode flow start` 를 부른다). 주지 않으면 이 프로세스의 env */
+    env?: NodeJS.ProcessEnv;
 };
 /** 콜백의 실패·경고 한 줄씩 — export 쪽은 이것을 하네스 화면(systemMessage)에 보인다 */
 export type Notes = string[];
