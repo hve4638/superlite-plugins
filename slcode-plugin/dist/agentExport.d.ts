@@ -14,6 +14,8 @@ export type ExportReport = {
     excluded: string[];
     source?: string;
 };
+/** warning — export 한 뒤 ~/.claude 에 이 플러그인과 이름이 같은 다른 Claude 플러그인이 켜져 있으면(Claude 만, ticket profile-plugin-conflict: 일반 claude 에서 한 이름공간에 섞인다 — 막지 않고 알린다).
+ *  text 와 되돌리는 명령 undo — 문구는 Gemini Neon 안(사용자 2026-12-10), CLI 는 'warning: <text>' 아래 'undo: <undo>' */
 export type ExportResult = {
     name: string;
     harness: ExportHarness;
@@ -22,8 +24,20 @@ export type ExportResult = {
     link: string | null;
     excluded: string[];
     notes: string[];
+    warning?: {
+        text: string;
+        undo: string;
+    };
 };
 export declare const exportLink: (ap: AgentPaths, h: ExportHarness, name: string) => string;
+/** 설정 파일로 켠 Claude 플러그인 (ticket profile-plugin-conflict — slcode 의 겹침 판정 pluginOverlap 과 export 때의 같은 이름 경고가 같이 쓴다) — id 는 <이름>@<마켓플레이스>, file 은 켠 설정 파일(홈은 ~) */
+export type ClaudePlugin = {
+    id: string;
+    name: string;
+    market: string;
+    file: string;
+};
+export declare function enabledClaudePlugins(sources: readonly ('user' | 'project' | 'local')[], configDir: string, cwd: string | null): ClaudePlugin[];
 /** 그 하네스의 export 판 — build/<식별자>/export/<하네스>/{<이름>/, report.json}. 있으면 다시 쓰고, 없으면 옆에 만든 뒤 rename */
 /** 켜 뒀지만 조건 때문에 기본 빌드에서 빠진 part — 사유는 세션 값(param·env)이 없어서, 또는 대상 part 가 꺼져서 (ticket slcode-agent-plugin-part-when, -part-when-part).
  *  조건으로 꺼진 빌드와 사용자가 끈 빌드는 식별자가 같아 export 판의 report.json 을 함께 쓴다 — 그래서 저장하지 않고 읽을 때마다 붙인다 */

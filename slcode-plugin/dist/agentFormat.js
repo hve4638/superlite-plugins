@@ -9,9 +9,9 @@ export const MANIFEST = 'slcode-plugin.json';
 /** 애드온의 manifest (ticket slcode-plugin-addon) — 파일 이름이 다르므로 옛 사본은 add 를 "no slcode-plugin.json" 으로 거절한다. slcode-plugin.json 에 addon 칸만 더하면 옛 사본이 독립 플러그인으로 설치한다(0.3.0·0.4.0 실측) */
 export const ADDON_MANIFEST = 'slcode-addon.json';
 /** 빌드기 판 — 빌드 결과가 달라지는 변경이면 올린다. 빌드 식별자에 들어가 옛 빌드를 다시 쓰지 않게 한다 */
-export const BUILDER = 7; // 2: slcode 형식 hooks.json·js/ts 훅 묶기 (slcode-agent-plugin-hooks). 3: command 의 ${slcode.vars.harness}, Codex 빌드의 codex-mcp.json·codex-hooks.json (slcode-agent-plugin-export). 4: slcode/api 묶기·하네스별 등록 목록, export 판의 js/ts 훅 (slcode-agent-plugin-script-portable). 5: export 훅 명령은 상태 폴더의 고정 런처 (slcode-plugin-split). 6: commands/ 는 플러그인 폴더에서 빼고 commands.json·묶은 명령 (slcode-agent-plugin-command). 7: skill 별칭 폴더 (slcode-plugin-skill-alias)
-/** 호환 등급을 매기는 하네스 — gpt 는 GPT 하네스(장기적으로 Codex 자리, 아직 slcode 가 띄우지 않는다) */
-export const HARNESSES = ['claude', 'gpt', 'codex'];
+export const BUILDER = 8; // 2: slcode 형식 hooks.json·js/ts 훅 묶기 (slcode-agent-plugin-hooks). 3: command 의 ${slcode.vars.harness}, Codex 빌드의 codex-mcp.json·codex-hooks.json (slcode-agent-plugin-export). 4: slcode/api 묶기·하네스별 등록 목록, export 판의 js/ts 훅 (slcode-agent-plugin-script-portable). 5: export 훅 명령은 상태 폴더의 고정 런처 (slcode-plugin-split). 6: commands/ 는 플러그인 폴더에서 빼고 commands.json·묶은 명령 (slcode-agent-plugin-command). 7: skill 별칭 폴더 (slcode-plugin-skill-alias). 8: 바깥 .mcp.json 의 stdio·http 아닌 서버를 빼고, Codex 빌드가 옮기지 않는 MCP 칸을 lost 에 (plugin-compat-grade)
+/** slcode 가 띄우는 하네스 — 빌드·호환 등급·하네스별 빠지는 것을 이 하네스마다 본다 */
+export const HARNESSES = ['claude', 'codex'];
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 /** 세션 인자 이름 — SLCODE_PARAM_<이름> env 가 된다 */
 export const PARAM_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -269,8 +269,6 @@ export function frontmatter(text) {
 }
 /** 모든 하네스가 받는(빌드가 맞춰 주는) skill 필드 — 그 밖은 Claude 전용 */
 const SKILL_COMMON = new Set(['name', 'description', 'when_to_use', 'disable-model-invocation', 'aliases']);
-/** GPT 하네스가 받는 훅 이벤트 (설계 "GPT 하네스가 갖춰야 할 것" 2) */
-const GPT_EVENTS = new Set(['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'Stop', 'PreCompact', 'PostCompact', 'SessionEnd']);
 const exists = (p) => fs.existsSync(p);
 const parseJson = (f) => { try {
     return JSON.parse(fs.readFileSync(f, 'utf8'));
@@ -278,7 +276,7 @@ const parseJson = (f) => { try {
 catch {
     return undefined;
 } };
-/** .mcp.json 서버 하나의 연결 방식 — Claude 는 type 이 없으면 stdio. Codex 는 stdio·http 만 받는다 */
+/** .mcp.json 서버 하나의 연결 방식 — Claude 는 type 이 없으면 stdio. 바깥 .mcp.json 은 stdio·http 만 받는다(mcpError) */
 export function mcpTransport(def) {
     if (!isObj(def))
         return 'not an object';
@@ -289,51 +287,53 @@ export function mcpTransport(def) {
         return typeof def.url === 'string' ? t : 'http without url';
     return `type ${t}`;
 }
-/** part 하나에서 하네스마다 빠지는 것 — 호환 등급과 report.json 이 같은 규칙을 쓴다. 항목은 "<part>/<경로>[: 사유]" */
+/** 바깥 .mcp.json 서버 하나의 검사 오류 — 모든 하네스가 받는 stdio·http 만 둔다. 빌드는 이 서버를 빼고 report.dropped 에 적고, inspect 는 오류로 보인다
+ *  (ticket plugin-compat-grade, 사용자 결정 2026-12-12). sse 같은 Claude 전용 서버는 raw/claude/.mcp.json 에 둔다 — 그러면 그 플러그인은 partial 이다 */
+export function mcpError(def) {
+    const t = mcpTransport(def);
+    if (t === 'stdio' || t === 'http')
+        return null;
+    return `${t}: .mcp.json takes stdio servers with command and http servers with url${t.startsWith('type ') ? ' (put an SSE or other Claude-only server in raw/claude/.mcp.json)' : ''}`;
+}
+/** part 의 하네스 전용 폴더 raw/<하네스>/ — 그 하네스만 받는다. 호환 등급은 이것만 본다 */
+function rawLost(dir, part, add) {
+    if (exists(path.join(dir, part, 'raw/claude')))
+        add(['codex'], 'raw/claude');
+    if (exists(path.join(dir, part, 'raw/pi')))
+        add(['claude', 'codex'], 'raw/pi');
+}
+/** part 하나에서 하네스 빌드가 빼는 것 — report.json 의 lost, export 가 보이는 excluded 의 바탕이다. 항목은 "<part>/<경로>[: 사유]".
+ *  raw/ 밖에 명령·훅·Claude 전용 skill 필드처럼 slcode 가 아직 Codex 에 맞추지 못한 것도 적는다 — 이것들은 호환 등급에 넣지 않는다(compat) */
 export function partLost(dir, part) {
-    const lost = { claude: [], gpt: [], codex: [] };
+    const lost = { claude: [], codex: [] };
     const p = path.join(dir, part);
     const add = (hs, item) => { for (const h of hs)
         lost[h].push(`${part}/${item}`); };
     for (const base of ['', 'raw/claude/']) {
-        const users = base ? ['claude'] : ['claude', 'gpt', 'codex']; // raw/claude 는 Claude 만 받는다
+        const users = base ? ['claude'] : ['claude', 'codex']; // raw/claude 는 Claude 만 받는다
         const hooks = path.join(p, base, 'hooks/hooks.json');
         if (exists(hooks)) {
             const j = parseJson(hooks);
             // 바깥 것은 slcode 형식(항목 목록, agentHooks.ts), raw/claude 는 Claude 형식(이벤트별 객체) — 형식이 맞지 않으면 깨진 파일
             if (!isObj(j) || !(base ? isObj(j.hooks) : Array.isArray(j.hooks)))
                 add(users, `${base}hooks/hooks.json: broken JSON`);
-            else if (!base) {
+            else if (!base)
                 add(['codex'], 'hooks/hooks.json');
-                const other = [...new Set(j.hooks.filter((e) => isObj(e) && e.type === 'command').map((e) => e.event).filter((e) => typeof e === 'string' && !GPT_EVENTS.has(e)))];
-                if (other.length)
-                    add(['gpt'], `hooks/hooks.json: ${other.join(', ')}`);
-            }
         }
         for (const f of ['.mcp.json', ...(base ? ['session.json'] : [])])
             if (exists(path.join(p, base, f)) && !isObj(parseJson(path.join(p, base, f))))
                 add(users, `${base}${f}: broken JSON`);
     }
-    const mcp = parseJson(path.join(p, '.mcp.json'));
-    if (isObj(mcp))
-        for (const [name, def] of Object.entries(isObj(mcp.mcpServers) ? mcp.mcpServers : mcp)) {
-            const t = mcpTransport(def);
-            if (t !== 'stdio' && t !== 'http')
-                add(['codex'], `.mcp.json ${name}: ${t}`);
-        }
     for (const c of commandFiles(dir, part).commands)
-        add(['gpt', 'codex'], `commands/${c.name}: slcode command (slcode Claude sessions only)`);
-    if (exists(path.join(p, 'raw/claude')))
-        add(['gpt', 'codex'], 'raw/claude');
-    if (exists(path.join(p, 'raw/pi')))
-        add(['claude', 'codex'], 'raw/pi');
+        add(['codex'], `commands/${c.name}: slcode command (slcode Claude sessions only)`);
+    rawLost(dir, part, add);
     for (const r of walk(p, 'skills')) {
         const s = /^skills\/([^/]+)\/SKILL\.md$/.exec(r);
         if (!s)
             continue;
         const only = Object.keys(frontmatter(fs.readFileSync(path.join(p, r), 'utf8')).fields).filter((k) => !SKILL_COMMON.has(k));
         if (only.length)
-            add(['gpt', 'codex'], `skills/${s[1]}: ${only.join(', ')}`);
+            add(['codex'], `skills/${s[1]}: ${only.join(', ')}`);
     }
     return lost;
 }
@@ -485,14 +485,14 @@ export function commandErrors(dir, m) {
     }
     return errors;
 }
-/** 호환 등급 — 모든 part(켜지 않은 것도)를 본다. full 은 어느 하네스에서도 빠지는 것이 없다 */
+/** 호환 등급 (ticket plugin-compat-grade, 사용자 결정 2026-12-09·12) — 모든 part(켜지 않은 것도)를 본다. 저장하지 않고 부를 때마다 센다.
+ *  full 은 slcode 에서 완전히 동작한다, partial 은 slcode 에서 돌지만 일부 하네스에서만 호환된다 — 하네스 전용 폴더 raw/<하네스>/ 가 있을 때다.
+ *  명령·훅·skill 필드처럼 slcode 가 하네스마다 맞출 일은 등급에 넣지 않는다(빌드 report.json·export 가 보인다). 고장 난 파일·MCP 서버는 검사 오류다 */
 export function compat(dir, m) {
-    const lost = { claude: [], gpt: [], codex: [] };
-    for (const part of Object.keys(m.parts)) {
-        const l = partLost(partRoot(dir, m, part), part);
-        for (const h of HARNESSES)
-            lost[h].push(...l[h]);
-    }
+    const lost = { claude: [], codex: [] };
+    for (const part of Object.keys(m.parts))
+        rawLost(partRoot(dir, m, part), part, (hs, item) => { for (const h of hs)
+            lost[h].push(`${part}/${item}`); });
     return { grade: HARNESSES.some((h) => lost[h].length) ? 'partial' : 'full', lost };
 }
 /** 기본값(manifest) 위에 층을 차례로 덮는다 — 뒤의 것이 이긴다. 모르는 키·꼴이 틀린 값은 건너뛴다(옛 판의 설정이 남아 있을 수 있다). 필수 part 는 늘 켠다.

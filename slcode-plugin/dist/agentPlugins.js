@@ -94,13 +94,13 @@ const SESSION_HARNESSES = ['claude', 'codex'];
 function defaultBuild(ap, name, e, addons = {}) {
     const inst = path.join(ap.installed, name);
     const s = assemble(ap, name, e, addons);
-    const { grade, lost } = compat(inst, s.m); // 애드온의 part 까지 — 빌드와 같은 범위
-    Object.assign(e, { grade, lost });
     const r = resolveValues(s.m, [s.values]);
     for (const h of SESSION_HARNESSES)
         e.builds[h] = ensureBuild(ap.build, inst, s.m, r, s.hash, h, true).id;
     return ensureBuild(ap.build, inst, s.m, r, s.hash, 'claude');
 }
+/** 호환 등급과 하네스별 빠지는 것 — 애드온의 part 까지(빌드와 같은 범위). 저장하지 않고 부를 때마다 센다 (ticket plugin-compat-grade) */
+const gradeOf = (ap, name, e, addons) => compat(e.dir ?? path.join(ap.installed, name), assemble(ap, name, e, addons).m);
 const leftOutNotes = (name, s) => s.addons.filter((a) => !a.on).map((a) => `${name}: addon ${a.name} left out: ${a.why}`);
 /** 리빌드 뒤 export 를 새 빌드로 — 실패는 결과의 notes 로 (리빌드를 막지 않는다) */
 function refreshExports(ap, name, e, env) {
@@ -151,34 +151,40 @@ function installTo(target, abs, m) {
             fs.copyFileSync(path.join(abs, rel), to);
             fs.chmodSync(to, fs.statSync(path.join(abs, rel)).mode & 0o777);
         }
+        for (const p of Object.keys(m.parts))
+            fs.mkdirSync(path.join(tmp, p), { recursive: true }); // 빈 part 폴더도 — 막 만든 빈 템플릿의 설치본이 원본과 같은 꼴이게 (ticket plugin-editor)
     });
 }
 /** 원본을 installed/<이름>/ 에 복사한다(애드온은 addons/<이름>/). 내용 해시가 같으면 아무것도 하지 않는다. 새 판이면 기본 설정(맞는 값만 남긴다)으로 다시 빌드한다.
  *  manifest 가 없거나 깨졌으면 던진다. 베이스를 새 판으로 바꾸면 조건이 맞지 않는 애드온만 빌드에서 빠지고 leftOut 에 사유가 남는다.
- *  src 가 GitHub 주소면 agent-plugins/fetch/ 에 받아 설치하고 받은 폴더는 지운다(ticket slcode-plugin-manager-add). expect 는 update 가 주는 이름 — manifest 이름이 다르면 던진다 */
-export async function addPlugin(src, stateDir, env = process.env, expect) {
+ *  src 가 GitHub 주소면 agent-plugins/fetch/ 에 받아 설치하고 받은 폴더는 지운다(ticket slcode-plugin-manager-add). expect 는 update 가 주는 이름 — manifest 이름이 다르면 던진다.
+ *  check 는 설치할 폴더를 잠금 전에 받는다 — 던지면 설치하지 않는다(cli --strict 의 검사, ticket plugin-editor) */
+export async function addPlugin(src, stateDir, env = process.env, expect, check) {
     const gh = githubSource(src);
     if (!gh) {
         const abs = path.resolve(src);
         if (!fs.statSync(abs, { throwIfNoEntry: false })?.isDirectory())
             throw new Error(`no folder ${abs}`); // 옮기거나 지운 원본을 update 할 때
+        await check?.(abs);
         return addFrom(abs, abs, stateDir, env, expect);
     }
     const tmp = path.join(agentPaths(stateDir).dir, 'fetch', randomUUID());
     try {
-        return await addFrom(await fetchGithub(gh, tmp, env), src.trim(), stateDir, env, expect);
+        const got = await fetchGithub(gh, tmp, env);
+        await check?.(got);
+        return await addFrom(got, src.trim(), stateDir, env, expect);
     }
     finally {
         fs.rmSync(tmp, { recursive: true, force: true });
     }
 }
 /** 기록된 출처(source)에서 다시 가져온다 — 주소면 다시 받고 폴더면 다시 복사한다. 내용이 같으면 changed false (ticket slcode-plugin-manager-add) */
-export async function updatePlugin(name, stateDir, env = process.env) {
+export async function updatePlugin(name, stateDir, env = process.env, check) {
     const c = readConfig(agentPaths(stateDir));
     const e = c.plugins[name] ?? c.addons?.[name];
     if (!e)
         throw new Error(`no agent plugin ${name}`);
-    return addPlugin(e.source, stateDir, env, name);
+    return addPlugin(e.source, stateDir, env, name, check);
 }
 /** abs 는 manifest 가 있는 폴더, source 는 config 에 적을 출처 */
 async function addFrom(abs, source, stateDir, env, expect) {
@@ -200,19 +206,18 @@ async function addFrom(abs, source, stateDir, env, expect) {
                 prev.source = source;
                 writeConfig(ap, c);
             } // 마지막 add 의 출처를 update 가 따른다
-            return { name: m.name, version: prev.version, changed: false, grade: prev.grade, lost: prev.lost, build: prev.builds.claude ?? null };
+            return { name: m.name, version: prev.version, changed: false, ...gradeOf(ap, m.name, prev, c.addons), build: prev.builds.claude ?? null };
         }
         checkCommands(abs, m, path.join(ap.dir, 'tools'));
         fs.mkdirSync(ap.installed, { recursive: true });
         installTo(inst, abs, m);
-        const { grade, lost } = compat(inst, m);
-        const e = { ...prev, version: m.version, hash, source, installedAt: Date.now(), grade, lost, values: prune(prev?.values, m), builds: {}, ...(prev?.exports?.length ? { exports: prev.exports } : {}) };
+        const e = { ...prev, version: m.version, hash, source, installedAt: Date.now(), values: prune(prev?.values, m), builds: {}, ...(prev?.exports?.length ? { exports: prev.exports } : {}) };
         defaultBuild(ap, m.name, e, c.addons);
         c.plugins[m.name] = e;
         writeConfig(ap, c);
         const exports = refreshExports(ap, m.name, e, env);
         const leftOut = leftOutNotes(m.name, assemble(ap, m.name, e, c.addons));
-        return { name: m.name, version: m.version, changed: true, grade: e.grade, lost: e.lost, build: e.builds.claude ?? null, ...(leftOut.length ? { leftOut } : {}), ...(exports ? { exports } : {}) };
+        return { name: m.name, version: m.version, changed: true, ...gradeOf(ap, m.name, e, c.addons), build: e.builds.claude ?? null, ...(leftOut.length ? { leftOut } : {}), ...(exports ? { exports } : {}) };
     });
     gcBuilds(stateDir);
     return r;
@@ -237,7 +242,7 @@ function addAddon(ap, c, abs, source, m, hash, env) {
             prev.source = source;
             writeConfig(ap, c);
         }
-        return { name: m.name, version: prev.version, changed: false, grade: e.grade, lost: e.lost, build: e.builds.claude ?? null, base: root };
+        return { name: m.name, version: prev.version, changed: false, ...gradeOf(ap, root, e, addons), build: e.builds.claude ?? null, base: root };
     }
     const seen = assemble(ap, root, e, trial, (n) => (n === m.name ? abs : addonDir(ap, n)));
     const me = seen.addons.find((a) => a.name === m.name);
@@ -251,7 +256,7 @@ function addAddon(ap, c, abs, source, m, hash, env) {
     writeConfig(ap, c);
     const exports = refreshExports(ap, root, e, env);
     const leftOut = leftOutNotes(root, assemble(ap, root, e, c.addons));
-    return { name: m.name, version: m.version, changed: true, grade: e.grade, lost: e.lost, build: e.builds.claude ?? null, base: root, ...(leftOut.length ? { leftOut } : {}), ...(exports ? { exports } : {}) };
+    return { name: m.name, version: m.version, changed: true, ...gradeOf(ap, root, e, c.addons), build: e.builds.claude ?? null, base: root, ...(leftOut.length ? { leftOut } : {}), ...(exports ? { exports } : {}) };
 }
 /** 프로필에 남은 그 플러그인의 part·옵션 값을 지운다 — 애드온을 제거할 때. 다시 설치하면 옛 값이 되살아나지 않게 */
 function forgetInProfiles(c, plugin, keys) {
@@ -402,7 +407,7 @@ export function builtinPlugins(builtinRoot) {
             const m = readManifest(dir);
             if (m.name !== name)
                 continue;
-            out.push({ name, dir, version: m.version, hash: sourceHash(dir, m), source: dir, installedAt: 0, ...compat(dir, m), values: {}, builds: {} });
+            out.push({ name, dir, version: m.version, hash: sourceHash(dir, m), source: dir, installedAt: 0, values: {}, builds: {} });
         }
         catch { }
     }
@@ -449,12 +454,23 @@ export function listPlugins(stateDir, builtinRoot) {
             }
         }
         return {
-            name, version: e.version, grade: e.grade, lost: e.lost, source: e.source, installedAt: e.installedAt, ...(e.dir ? { builtin: true } : {}),
+            name, version: e.version, ...(s ? compat(e.dir ?? path.join(ap.installed, name), s.m) : { grade: null, lost: { claude: [], codex: [] } }), source: e.source, installedAt: e.installedAt, ...(e.dir ? { builtin: true } : {}),
             parts: m ? Object.entries(m.parts).map(([k, p]) => ({ name: k, on: r.parts[k], required: p.required, default: p.default, when: p.when ? whenText(p.when) : null, needs: Object.keys(p.when?.part ?? {}), addon: s?.owners[k] ?? null })) : [],
             options: m ? Object.entries(m.options).map(([k, o]) => ({ name: k, type: o.type, value: r.options[k], default: o.default, label: o.label ?? null })) : [],
-            reports, addons: s?.addons ?? [], exports: e.exports ?? [], exported,
+            reports, addons: s?.addons ?? [], exports: e.exports ?? [], exported, ...sourceState(e),
         };
     });
+}
+/** 원본 폴더가 있는가, 그 내용이 설치한 것과 다른가 — 부를 때마다 센다. 내장은 고칠 수 없다(복사해서 고친다) */
+function sourceState(e) {
+    if (e.dir || !path.isAbsolute(e.source) || !fs.statSync(e.source, { throwIfNoEntry: false })?.isDirectory())
+        return { editable: false, edited: false };
+    try {
+        return { editable: true, edited: sourceHash(e.source, readManifest(e.source)) !== e.hash };
+    }
+    catch {
+        return { editable: true, edited: true };
+    } // 원본 manifest 가 깨졌다 — 설치본과 다르다
 }
 /** 베이스가 없어 어디에도 실리지 않는 애드온 — 옛 사본이 베이스를 지웠을 때 남는다. 베이스를 다시 add 하면 돌아온다 */
 export function orphanAddons(stateDir) {

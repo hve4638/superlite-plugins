@@ -24,9 +24,6 @@ export type PluginEntry = {
     /** add 에 준 폴더의 절대 경로나 GitHub 주소 — update 가 여기서 다시 가져온다 (ticket slcode-plugin-manager-add) */
     source: string;
     installedAt: number;
-    grade: 'full' | 'partial';
-    /** 하네스마다 빠지는 것 — 모든 part 기준 */
-    lost: Record<Harness, string[]>;
     /** 플러그인 기본 설정 (slcode plugin set) — manifest 기본값 위, 프로필·세션 아래 */
     values: Values;
     /** 하네스별 마지막 빌드 — 기본 설정으로 만든 것 */
@@ -83,10 +80,11 @@ export type AddResult = {
 export declare function refreshLauncher(ap: AgentPaths, c?: AgentConfig): void;
 /** 원본을 installed/<이름>/ 에 복사한다(애드온은 addons/<이름>/). 내용 해시가 같으면 아무것도 하지 않는다. 새 판이면 기본 설정(맞는 값만 남긴다)으로 다시 빌드한다.
  *  manifest 가 없거나 깨졌으면 던진다. 베이스를 새 판으로 바꾸면 조건이 맞지 않는 애드온만 빌드에서 빠지고 leftOut 에 사유가 남는다.
- *  src 가 GitHub 주소면 agent-plugins/fetch/ 에 받아 설치하고 받은 폴더는 지운다(ticket slcode-plugin-manager-add). expect 는 update 가 주는 이름 — manifest 이름이 다르면 던진다 */
-export declare function addPlugin(src: string, stateDir?: string, env?: NodeJS.ProcessEnv, expect?: string): Promise<AddResult>;
+ *  src 가 GitHub 주소면 agent-plugins/fetch/ 에 받아 설치하고 받은 폴더는 지운다(ticket slcode-plugin-manager-add). expect 는 update 가 주는 이름 — manifest 이름이 다르면 던진다.
+ *  check 는 설치할 폴더를 잠금 전에 받는다 — 던지면 설치하지 않는다(cli --strict 의 검사, ticket plugin-editor) */
+export declare function addPlugin(src: string, stateDir?: string, env?: NodeJS.ProcessEnv, expect?: string, check?: (dir: string) => Promise<void>): Promise<AddResult>;
 /** 기록된 출처(source)에서 다시 가져온다 — 주소면 다시 받고 폴더면 다시 복사한다. 내용이 같으면 changed false (ticket slcode-plugin-manager-add) */
-export declare function updatePlugin(name: string, stateDir?: string, env?: NodeJS.ProcessEnv): Promise<AddResult>;
+export declare function updatePlugin(name: string, stateDir?: string, env?: NodeJS.ProcessEnv, check?: (dir: string) => Promise<void>): Promise<AddResult>;
 /** 원본·설정 항목·export 를 지운다. 없으면 성공 (removed false). export 를 먼저 해제한다 — 링크가 사라진 빌드를 가리키면 하네스가 오류를 낸다.
  *  이름이 애드온이면 그 애드온만 지우고 베이스를 다시 빌드한다. 의존하는 애드온이 있으면 cascade 없이는 던지고, cascade 면 함께 지운다 */
 export declare function removePlugin(name: string, stateDir?: string, env?: NodeJS.ProcessEnv, cascade?: boolean): Promise<{
@@ -113,9 +111,10 @@ export declare function sessionCandidates(stateDir?: string, builtinRoot?: strin
     builtin: boolean;
 }[];
 export type PluginRow = {
+    /** grade·lost 는 agentFormat.compat — 설치 폴더를 읽지 못하면 grade 가 null 이고 lost 는 비어 있다 */
     name: string;
     version: string;
-    grade: 'full' | 'partial';
+    grade: 'full' | 'partial' | null;
     lost: Record<Harness, string[]>;
     source: string;
     installedAt: number;
@@ -146,6 +145,9 @@ export type PluginRow = {
     exports: ExportHarness[];
     /** export 한 하네스별 export 판의 report.json — 아직 만들지 않았거나 읽지 못하면 null */
     exported: Partial<Record<ExportHarness, ExportReport | null>>;
+    /** 고칠 수 있는가 — 출처가 지금 있는 폴더. edited 는 그 폴더의 내용이 설치한 것과 다른가(고친 내용이 아직 설치되지 않음) (ticket plugin-editor) */
+    editable: boolean;
+    edited: boolean;
 };
 /** 설치 목록 — 기본 설정 기준의 part·옵션 값과 마지막 빌드 보고 */
 export declare function listPlugins(stateDir?: string, builtinRoot?: string): PluginRow[];

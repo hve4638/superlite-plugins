@@ -2,9 +2,9 @@ export declare const MANIFEST = "slcode-plugin.json";
 /** 애드온의 manifest (ticket slcode-plugin-addon) — 파일 이름이 다르므로 옛 사본은 add 를 "no slcode-plugin.json" 으로 거절한다. slcode-plugin.json 에 addon 칸만 더하면 옛 사본이 독립 플러그인으로 설치한다(0.3.0·0.4.0 실측) */
 export declare const ADDON_MANIFEST = "slcode-addon.json";
 /** 빌드기 판 — 빌드 결과가 달라지는 변경이면 올린다. 빌드 식별자에 들어가 옛 빌드를 다시 쓰지 않게 한다 */
-export declare const BUILDER = 7;
-/** 호환 등급을 매기는 하네스 — gpt 는 GPT 하네스(장기적으로 Codex 자리, 아직 slcode 가 띄우지 않는다) */
-export declare const HARNESSES: readonly ["claude", "gpt", "codex"];
+export declare const BUILDER = 8;
+/** slcode 가 띄우는 하네스 — 빌드·호환 등급·하네스별 빠지는 것을 이 하네스마다 본다 */
+export declare const HARNESSES: readonly ["claude", "codex"];
 export type Harness = (typeof HARNESSES)[number];
 export type OptionType = 'boolean' | 'string' | 'number';
 export type OptionSpec = {
@@ -71,9 +71,13 @@ export declare function frontmatter(text: string): {
     fields: Record<string, string>;
     body: string;
 };
-/** .mcp.json 서버 하나의 연결 방식 — Claude 는 type 이 없으면 stdio. Codex 는 stdio·http 만 받는다 */
+/** .mcp.json 서버 하나의 연결 방식 — Claude 는 type 이 없으면 stdio. 바깥 .mcp.json 은 stdio·http 만 받는다(mcpError) */
 export declare function mcpTransport(def: unknown): string;
-/** part 하나에서 하네스마다 빠지는 것 — 호환 등급과 report.json 이 같은 규칙을 쓴다. 항목은 "<part>/<경로>[: 사유]" */
+/** 바깥 .mcp.json 서버 하나의 검사 오류 — 모든 하네스가 받는 stdio·http 만 둔다. 빌드는 이 서버를 빼고 report.dropped 에 적고, inspect 는 오류로 보인다
+ *  (ticket plugin-compat-grade, 사용자 결정 2026-12-12). sse 같은 Claude 전용 서버는 raw/claude/.mcp.json 에 둔다 — 그러면 그 플러그인은 partial 이다 */
+export declare function mcpError(def: unknown): string | null;
+/** part 하나에서 하네스 빌드가 빼는 것 — report.json 의 lost, export 가 보이는 excluded 의 바탕이다. 항목은 "<part>/<경로>[: 사유]".
+ *  raw/ 밖에 명령·훅·Claude 전용 skill 필드처럼 slcode 가 아직 Codex 에 맞추지 못한 것도 적는다 — 이것들은 호환 등급에 넣지 않는다(compat) */
 export declare function partLost(dir: string, part: string): Record<Harness, string[]>;
 export declare const COMMANDS_DIR = "commands";
 /** part 하나의 명령 파일 — file 은 part 기준 경로. COMMAND 파일이 없는 commands/ 아래 폴더(공용 코드 등)는 명령이 아니다.
@@ -104,7 +108,9 @@ export declare function aliasErrors(dir: string, m: Manifest): string[];
  *  계정·기능 플래그나 새 판에서 늘어난 것은 slcode 가 세션을 열 때 SDK 목록으로 다시 본다 — 이 목록은 그 판정을 대신하지 않는다 */
 export declare const CLAUDE_BUILTIN_COMMANDS: ReadonlySet<string>;
 export declare function commandErrors(dir: string, m: Manifest): string[];
-/** 호환 등급 — 모든 part(켜지 않은 것도)를 본다. full 은 어느 하네스에서도 빠지는 것이 없다 */
+/** 호환 등급 (ticket plugin-compat-grade, 사용자 결정 2026-12-09·12) — 모든 part(켜지 않은 것도)를 본다. 저장하지 않고 부를 때마다 센다.
+ *  full 은 slcode 에서 완전히 동작한다, partial 은 slcode 에서 돌지만 일부 하네스에서만 호환된다 — 하네스 전용 폴더 raw/<하네스>/ 가 있을 때다.
+ *  명령·훅·skill 필드처럼 slcode 가 하네스마다 맞출 일은 등급에 넣지 않는다(빌드 report.json·export 가 보인다). 고장 난 파일·MCP 서버는 검사 오류다 */
 export declare function compat(dir: string, m: Manifest): {
     grade: 'full' | 'partial';
     lost: Record<Harness, string[]>;
