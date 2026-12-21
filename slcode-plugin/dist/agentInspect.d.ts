@@ -37,6 +37,16 @@ export type InspectPart = {
     addon: string | null;
     root: string;
     items: InspectItem[];
+    files: InspectFile[];
+};
+/** 외부 파일 하나 (ticket plugin-external-files) — to 는 manifest 그대로, platform 은 "<os>-<arch>"(빠진 칸은 any).
+ *  state: ready 는 받아 sha256 을 확인한 것이 캐시에 있다(압축이면 적은 경로를 다 꺼냈다), missing 은 이 머신이 받을 것인데 아직 없다(설치하지 않은 폴더는 add 때 받는다), other platform 은 이 머신이 받지 않는다 */
+export type InspectFile = {
+    url: string;
+    sha256: string;
+    platform: string;
+    to: string | Record<string, string>;
+    state: 'ready' | 'missing' | 'other platform';
 };
 export type InspectResult = {
     name: string;

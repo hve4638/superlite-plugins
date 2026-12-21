@@ -8,7 +8,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { aliasErrors, buildId, commandErrors, commandFiles, compat, HARNESSES, MANIFEST, parseAssignment, partRoot, readManifest, resolveValues, sourceFiles, sourceHash, valuesString, userValues, walk, whenText } from './agentFormat.js';
-import { BUILD_FILES, ensureBuild } from './agentBuild.js';
+import { BUILD_FILES, ensureBuild, incomplete } from './agentBuild.js';
+import { fetchFiles, gcFiles } from './externalFiles.js';
 import { buildPartCommands } from './agentHooks.js';
 import { acquireLock, releaseLock } from './lock.js';
 import { defaultStateDir } from './paths.js';
@@ -24,7 +25,7 @@ export const SESSION_LINKS = 'agent-plugins';
 const GC_GRACE_MS = 10 * 60_000;
 export function agentPaths(stateDir = defaultStateDir()) {
     const dir = path.join(stateDir, AGENT_DIR);
-    return { dir, installed: path.join(dir, 'installed'), addons: path.join(dir, 'addons'), config: path.join(dir, 'config.json'), lock: path.join(dir, 'config.lock'), build: path.join(dir, 'build'), export: path.join(dir, 'export'), data: path.join(dir, 'data'), sessionsDir: path.join(stateDir, 'sessions') };
+    return { dir, installed: path.join(dir, 'installed'), addons: path.join(dir, 'addons'), config: path.join(dir, 'config.json'), lock: path.join(dir, 'config.lock'), build: path.join(dir, 'build'), export: path.join(dir, 'export'), data: path.join(dir, 'data'), files: path.join(dir, 'files'), sessionsDir: path.join(stateDir, 'sessions') };
 }
 /** 그 플러그인을 이 층으로 싣는가 */
 export const loadsPlugin = (p, name) => p.plugins[name]?.on ?? p.rest;
@@ -114,9 +115,9 @@ export function refreshLauncher(ap, c = readConfig(ap)) {
     if (Object.values(c.plugins).some((e) => e.exports?.length))
         ensureLauncher(ap.dir);
 }
-/** 마지막 Claude 빌드가 esbuild 를 받지 못해 js/ts 훅을 뺀 것인가 — 같은 원본을 다시 add 하면 받아 본다 */
+/** 마지막 Claude 빌드가 esbuild·외부 파일을 받지 못해 무엇을 뺀 것인가 — 같은 원본을 다시 add 하면 다시 만들어 본다 */
 const toolMissing = (ap, e) => { try {
-    return !!JSON.parse(fs.readFileSync(path.join(ap.build, e.builds.claude ?? '-', BUILD_FILES.report), 'utf8')).toolMissing;
+    return incomplete(JSON.parse(fs.readFileSync(path.join(ap.build, e.builds.claude ?? '-', BUILD_FILES.report), 'utf8')));
 }
 catch {
     return false;
@@ -193,6 +194,9 @@ async function addFrom(abs, source, stateDir, env, expect) {
         throw new Error(`${source} now holds ${m.name}, not ${expect}`);
     const hash = sourceHash(abs, m);
     const ap = agentPaths(stateDir);
+    // 외부 파일은 잠금 밖에서 받는다(오래 걸린다) — 받지 못하거나 sha256 이 다르면 설치하지 않는다. 캐시에 있으면 건너뛴다
+    await fetchFiles(m, ap.files, (l) => { if (process.stderr.isTTY)
+        process.stderr.write(`${l}\n`); });
     const r = await locked(ap, () => {
         const c = readConfig(ap);
         if (m.addon)
@@ -542,9 +546,10 @@ function plan(ap, name, e, link, layers, env, harness = 'claude', params = {}) {
         const has = (d) => (fs.existsSync(path.join(root, d)) ? path.join(root, d) : null);
         const bin = has('bin');
         const h = createHash('sha256');
+        const ext = b.report.external?.placed ?? {}; // 외부 파일은 캐시 식별자로 — 큰 파일을 세션마다 읽지 않게
         if (bin)
             for (const r of walk(bin))
-                h.update(`${r}\0`).update(fs.readFileSync(path.join(bin, r))).update('\0');
+                h.update(`${r}\0`).update(ext[`bin/${r}`] ?? fs.readFileSync(path.join(bin, r))).update('\0');
         return { ...base, instructions: read(BUILD_FILES.instructions) ?? '', settings: null, target: root, leftOut, codex: { root, skills: has('skills'), bin, binSum: h.digest('hex'), args: JSON.parse(read(BUILD_FILES.codexArgs) ?? '[]') } };
     }
     const instructions = (read(BUILD_FILES.instructions) ?? '').replaceAll('${CLAUDE_PLUGIN_ROOT}', link).replaceAll('${CLAUDE_PLUGIN_DATA}', claudeDataDir(name, env));
@@ -747,5 +752,20 @@ export function gcBuilds(stateDir, graceMs = GC_GRACE_MS, removed) {
         fs.rmSync(d, { recursive: true, force: true });
         gone.push(id);
     }
+    gcFiles(ap.files, usedFiles(ap), graceMs);
     return gone;
+}
+/** 설치한 플러그인·애드온의 manifest 가 가리키는 외부 파일(모든 플랫폼) — 지운 빌드가 쓰던 것은 세션의 빌드가 하드링크로 갖고 있다 */
+function usedFiles(ap) {
+    const c = readConfig(ap);
+    const dirs = [...Object.keys(c.plugins).map((n) => path.join(ap.installed, n)), ...Object.keys(c.addons ?? {}).map((n) => addonDir(ap, n))];
+    const keep = new Set();
+    for (const d of dirs)
+        try {
+            for (const p of Object.values(readManifest(d).parts))
+                for (const f of p.files ?? [])
+                    keep.add(f.sha256);
+        }
+        catch { }
+    return keep;
 }

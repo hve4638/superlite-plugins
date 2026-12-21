@@ -9,7 +9,7 @@ export const MANIFEST = 'slcode-plugin.json';
 /** 애드온의 manifest (ticket slcode-plugin-addon) — 파일 이름이 다르므로 옛 사본은 add 를 "no slcode-plugin.json" 으로 거절한다. slcode-plugin.json 에 addon 칸만 더하면 옛 사본이 독립 플러그인으로 설치한다(0.3.0·0.4.0 실측) */
 export const ADDON_MANIFEST = 'slcode-addon.json';
 /** 빌드기 판 — 빌드 결과가 달라지는 변경이면 올린다. 빌드 식별자에 들어가 옛 빌드를 다시 쓰지 않게 한다 */
-export const BUILDER = 8; // 2: slcode 형식 hooks.json·js/ts 훅 묶기 (slcode-agent-plugin-hooks). 3: command 의 ${slcode.vars.harness}, Codex 빌드의 codex-mcp.json·codex-hooks.json (slcode-agent-plugin-export). 4: slcode/api 묶기·하네스별 등록 목록, export 판의 js/ts 훅 (slcode-agent-plugin-script-portable). 5: export 훅 명령은 상태 폴더의 고정 런처 (slcode-plugin-split). 6: commands/ 는 플러그인 폴더에서 빼고 commands.json·묶은 명령 (slcode-agent-plugin-command). 7: skill 별칭 폴더 (slcode-plugin-skill-alias). 8: 바깥 .mcp.json 의 stdio·http 아닌 서버를 빼고, Codex 빌드가 옮기지 않는 MCP 칸을 lost 에 (plugin-compat-grade)
+export const BUILDER = 9; // 2: slcode 형식 hooks.json·js/ts 훅 묶기 (slcode-agent-plugin-hooks). 3: command 의 ${slcode.vars.harness}, Codex 빌드의 codex-mcp.json·codex-hooks.json (slcode-agent-plugin-export). 4: slcode/api 묶기·하네스별 등록 목록, export 판의 js/ts 훅 (slcode-agent-plugin-script-portable). 5: export 훅 명령은 상태 폴더의 고정 런처 (slcode-plugin-split). 6: commands/ 는 플러그인 폴더에서 빼고 commands.json·묶은 명령 (slcode-agent-plugin-command). 7: skill 별칭 폴더 (slcode-plugin-skill-alias). 8: 바깥 .mcp.json 의 stdio·http 아닌 서버를 빼고, Codex 빌드가 옮기지 않는 MCP 칸을 lost 에 (plugin-compat-grade). 9: 외부 파일 parts.<part>.files 를 캐시에서 하드링크 (plugin-external-files)
 /** slcode 가 띄우는 하네스 — 빌드·호환 등급·하네스별 빠지는 것을 이 하네스마다 본다 */
 export const HARNESSES = ['claude', 'codex'];
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -52,7 +52,7 @@ export function parseManifest(text) {
             throw new Error(`${MANIFEST}: bad part ${k}`);
         if (k in options)
             throw new Error(`${MANIFEST}: ${k} is both a part and an option`);
-        parts[k] = { required: v.required === true, default: v.required === true || v.default !== false, ...(v.when !== undefined ? { when: parseWhen(k, v.when) } : {}) };
+        parts[k] = { required: v.required === true, default: v.required === true || v.default !== false, ...(v.when !== undefined ? { when: parseWhen(k, v.when) } : {}), ...(v.files !== undefined ? { files: parseFiles(k, v.files) } : {}) };
     }
     const addon = j.addon === undefined ? undefined : parseAddon(j.addon);
     checkWhenParts(parts, !!addon);
@@ -63,6 +63,48 @@ export function parseManifest(text) {
         env[k] = v;
     }
     return { name: j.name, version: j.version ?? '0.0.0', options, parts, env, ...(addon ? { addon } : {}) };
+}
+export const FILE_OS = ['linux', 'darwin', 'win32'], FILE_ARCH = ['x64', 'arm64'];
+/** 플러그인 안 상대 경로(/ 구분) — 빈 마디·. ·.. ·\ ·: 는 안 된다. dir 이면 / 로 끝난다. glob 이면 마디 안의 * 를 받는다 */
+function relPath(s, glob) {
+    if (typeof s !== 'string' || !s || /[\\:]/.test(s) || s.startsWith('/'))
+        return false;
+    return (s.endsWith('/') ? s.slice(0, -1) : s).split('/').every((x) => x && x !== '.' && x !== '..' && (glob || !x.includes('*')));
+}
+/** slcode 가 빌드·export 때 직접 쓰는 자리 — 외부 파일은 캐시의 하드링크라 여기 두면 그 쓰기가 캐시를 고친다 (.claude-plugin/·.codex-plugin/·.mcp.json·hooks/·slcode-hooks/) */
+const reserved = (to) => { const first = to.split('/')[0]; return first.startsWith('.') || first === 'hooks' || first === 'slcode-hooks'; };
+function parseFiles(part, v) {
+    const bad = (i, why) => new Error(`${MANIFEST}: parts.${part}.files[${i}]: ${why}`);
+    if (!Array.isArray(v))
+        throw new Error(`${MANIFEST}: parts.${part}.files must be an array`);
+    return v.map((f, i) => {
+        if (!isObj(f))
+            throw bad(i, 'must be an object');
+        if (typeof f.url !== 'string' || !/^https?:\/\/\S+$/.test(f.url))
+            throw bad(i, 'url must be an http(s) address');
+        if (typeof f.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(f.sha256))
+            throw bad(i, 'sha256 must be 64 lowercase hex digits');
+        if (f.os !== undefined && !FILE_OS.includes(f.os))
+            throw bad(i, `os must be one of ${FILE_OS.join(', ')}`);
+        if (f.arch !== undefined && !FILE_ARCH.includes(f.arch))
+            throw bad(i, `arch must be one of ${FILE_ARCH.join(', ')}`);
+        if (typeof f.to === 'string') {
+            if (!relPath(f.to, false) || f.to.endsWith('/'))
+                throw bad(i, 'to must be a file path inside the plugin, like bin/tool');
+        }
+        else {
+            if (!isObj(f.to) || !Object.keys(f.to).length)
+                throw bad(i, 'to must be a path or an object {"<path in archive>": "<path in plugin>"}');
+            for (const [from, to] of Object.entries(f.to)) {
+                if (!relPath(from, true) || !relPath(to, false) || from.endsWith('/') !== to.endsWith('/'))
+                    throw bad(i, `to: "${from}": "${to}" must map a path in the archive to a path in the plugin, both ending in / for a folder`);
+            }
+        }
+        const taken = (typeof f.to === 'string' ? [f.to] : Object.values(f.to)).find(reserved);
+        if (taken)
+            throw bad(i, `to: ${taken} is where slcode writes its own files (a first folder starting with ".", hooks/, slcode-hooks/)`);
+        return { url: f.url, sha256: f.sha256, ...(f.os ? { os: f.os } : {}), ...(f.arch ? { arch: f.arch } : {}), to: f.to };
+    });
 }
 function parseAddon(a) {
     if (!isObj(a) || typeof a.base !== 'string' || !NAME.test(a.base) || typeof a.version !== 'string')

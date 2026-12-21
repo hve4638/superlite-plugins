@@ -5,6 +5,7 @@ import { type Addons, type AddonState } from './agentAddons.js';
 export declare const AGENT_DIR = "agent-plugins";
 /** 세션 폴더 안의 링크 폴더 — agent-plugins/<이름> → build/<식별자>/claude/<이름> (Codex 는 build/<식별자>/codex, 다시 실은 skill 의 빌드는 <이름>@skills) */
 export declare const SESSION_LINKS = "agent-plugins";
+/** files 는 외부 파일 캐시 (ticket plugin-external-files) — <sha256> 은 받은 파일, <sha256>.d/ 는 압축에서 꺼낸 것 */
 export type AgentPaths = {
     dir: string;
     installed: string;
@@ -14,6 +15,7 @@ export type AgentPaths = {
     build: string;
     export: string;
     data: string;
+    files: string;
     sessionsDir: string;
 };
 export declare function agentPaths(stateDir?: string): AgentPaths;

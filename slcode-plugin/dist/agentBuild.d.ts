@@ -32,7 +32,15 @@ export type Report = {
     };
     /** esbuild 를 받지 못해 js/ts 훅을 뺀 사유 (ticket slcode-plugin-split) — 이 빌드는 다음 ensureBuild 때 다시 만든다 */
     toolMissing?: string;
+    /** 외부 파일 (ticket plugin-external-files) — placed 는 플러그인 안 경로 → 캐시 식별자(<sha256> 또는 <sha256>.d/<압축 안 경로>), missing 은 캐시에 없어 놓지 못한 "<part>: <경로>".
+     *  missing 이 있으면 다음 ensureBuild(retry) 때 다시 만든다. 놓인 파일은 캐시의 하드링크라 고쳐 쓰면 안 된다 */
+    external?: {
+        placed: Record<string, string>;
+        missing: string[];
+    };
 };
+/** 받지 못한 것(esbuild·외부 파일)이 있어 add·set 때 다시 만들어 볼 빌드인가 */
+export declare const incomplete: (r: Report) => boolean;
 /** 빌드 폴더 안의 이름들 — build/<식별자>/ 아래. codexArgs 는 Codex 빌드의 app-server 인자(-c mcp_servers…).
  *  codexMcp·codexHooks 는 Codex export 가 플러그인의 .mcp.json·hooks/hooks.json 으로 쓴다 — slcode 의 Codex 세션은 쓰지 않는다 */
 export declare const BUILD_FILES: {
@@ -45,13 +53,13 @@ export declare const BUILD_FILES: {
     readonly scripts: "scripts.json";
     readonly commands: "commands.json";
 };
-/** src(설치한 원본)의 켠 part 를 out 에 Claude 빌드로 쓴다 — out/claude/<이름>/ (플러그인 폴더), instructions.md, session.json(있으면), report.json. tools 는 esbuild 캐시 폴더 */
-export declare function buildClaude(src: string, m: Manifest, r: Resolved, id: string, out: string, tools?: string): Report;
+/** src(설치한 원본)의 켠 part 를 out 에 Claude 빌드로 쓴다 — out/claude/<이름>/ (플러그인 폴더), instructions.md, session.json(있으면), report.json. tools 는 esbuild 캐시 폴더, filesDir 는 외부 파일 캐시 */
+export declare function buildClaude(src: string, m: Manifest, r: Resolved, id: string, out: string, tools: string, filesDir: string): Report;
 /** src 의 켠 part 를 out 에 Codex 빌드로 쓴다 — out/codex/(플러그인 폴더: skills/·bin/·그 밖의 part 파일), instructions.md, codex-args.json, report.json.
  *  훅·raw/ 는 slcode 의 Codex 세션에 싣지 않는다(report.lost). Codex 는 경로 변수를 모르므로 모든 텍스트 파일·지시문·MCP 정의에서 ${CLAUDE_PLUGIN_ROOT} 는 root,
  *  ${CLAUDE_PLUGIN_DATA} 는 data 로 바꾼다 — root 는 그 플러그인 폴더가 놓일 경로다(세션 빌드는 rename 뒤의 빌드 폴더/codex, export 는 export 링크).
  *  Codex export 용으로 codex-mcp.json(이름을 바꾼 서버)과 codex-hooks.json(command 훅 중 Codex 가 받는 이벤트, ${slcode.vars.harness} 는 codex)도 쓴다 */
-export declare function buildCodex(src: string, m: Manifest, r: Resolved, id: string, out: string, root: string, data: string): Report;
+export declare function buildCodex(src: string, m: Manifest, r: Resolved, id: string, out: string, root: string, data: string, filesDir: string): Report;
 /** 별칭 폴더의 SKILL.md (ticket slcode-plugin-skill-alias) — name 은 별칭, description 앞에 [원본], 항상 모델에게서 숨기고 aliases 는 뺀다. 그 밖의 머리 칸과 본문은 원본 그대로 */
 export declare function aliasSkillText(text: string, alias: string, source: string): string;
 /** Claude skill → Codex skill. Codex 는 frontmatter 가 없으면 싣지 않으므로 name·description 만으로 다시 쓴다(그 밖의 필드는 Codex 가 무시한다 — partLost 가 적었다).

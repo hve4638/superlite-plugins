@@ -2,7 +2,7 @@ export declare const MANIFEST = "slcode-plugin.json";
 /** 애드온의 manifest (ticket slcode-plugin-addon) — 파일 이름이 다르므로 옛 사본은 add 를 "no slcode-plugin.json" 으로 거절한다. slcode-plugin.json 에 addon 칸만 더하면 옛 사본이 독립 플러그인으로 설치한다(0.3.0·0.4.0 실측) */
 export declare const ADDON_MANIFEST = "slcode-addon.json";
 /** 빌드기 판 — 빌드 결과가 달라지는 변경이면 올린다. 빌드 식별자에 들어가 옛 빌드를 다시 쓰지 않게 한다 */
-export declare const BUILDER = 8;
+export declare const BUILDER = 9;
 /** slcode 가 띄우는 하네스 — 빌드·호환 등급·하네스별 빠지는 것을 이 하네스마다 본다 */
 export declare const HARNESSES: readonly ["claude", "codex"];
 export type Harness = (typeof HARNESSES)[number];
@@ -20,10 +20,20 @@ export type When = {
     param?: WhenValues;
     env?: WhenValues;
 };
+/** 외부 파일 (ticket plugin-external-files, 사용자 2026-12-15) — 설치 때 받아 sha256 으로 검증하고 빌드가 플러그인 폴더에 놓는다. os·arch 가 없으면 모든 플랫폼.
+ *  to 가 문자열이면 받은 파일을 그 경로에, 객체면 압축 안 경로(* 는 한 마디, / 로 끝나면 그 폴더 아래 전부) → 플러그인 안 경로 */
+export type ExternalFile = {
+    url: string;
+    sha256: string;
+    os?: string;
+    arch?: string;
+    to: string | Record<string, string>;
+};
 export type PartSpec = {
     required: boolean;
     default: boolean;
     when?: When;
+    files?: ExternalFile[];
 };
 /** 애드온 선언 — base 는 플러그인이나 다른 애드온의 이름, version 은 그 판의 조건(versionHolds) */
 export type AddonSpec = {
@@ -53,6 +63,7 @@ export type Resolved = {
 export declare const PARAM_NAME: RegExp;
 /** manifest 를 읽는다 — 이름·part 구성을 알 수 없으면 던진다 (slcode plugin add 가 거부하는 유일한 경우) */
 export declare function parseManifest(text: string): Manifest;
+export declare const FILE_OS: string[], FILE_ARCH: string[];
 /** 판이 조건에 맞는가 — 판이나 조건을 읽지 못하면 맞지 않는 것으로 본다 */
 export declare function versionHolds(version: string, range: string): boolean;
 /** when 조건 — part 는 partOn 이 참인가. param·env 는 이름마다 true 는 값이 있고 비어 있지 않음, 문자열은 같음, 목록은 그중 하나. 모두 참이어야 참 */

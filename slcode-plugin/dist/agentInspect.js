@@ -12,6 +12,7 @@ import { agentPaths, builtinPlugins, readConfig } from './agentPlugins.js';
 import { addonDir, assemble } from './agentAddons.js';
 import { checkScripts } from './scriptCheck.js';
 import { defaultStateDir } from './paths.js';
+import { cachedLinks, forHere, platformOf } from './externalFiles.js';
 const TEXT_MAX = 64 * 1024;
 const TEXT_BUDGET = 4 * 1024 * 1024;
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -77,7 +78,7 @@ async function inspectDir(root, load, meta, stateDir, opts) {
     try {
         // 모든 part 를 켠다 — when 은 세션마다 보는 것이라 여기서는 무시하고, 옵션은 기본값
         const all = { parts: Object.fromEntries(partNames.map((p) => [p, true])), options: Object.fromEntries(Object.entries(m.options).map(([k, o]) => [k, o.default])) };
-        const report = buildClaude(root, m, all, 'inspect', tmp, path.join(ap.dir, 'tools'));
+        const report = buildClaude(root, m, all, 'inspect', tmp, path.join(ap.dir, 'tools'), path.join(ap.dir, 'files'));
         problems.push(...reportProblems(report, (p) => partRoot(root, m, p)));
         const scripts = readScripts(path.join(tmp, BUILD_FILES.scripts)), commands = readCommands(path.join(tmp, BUILD_FILES.commands));
         problems.push(...await typeWarnings(root, m, scripts, commands, stateDir));
@@ -89,7 +90,8 @@ async function inspectDir(root, load, meta, stateDir, opts) {
             const r = partItems(proot, p, scripts, commands, text, opts.checkFlow);
             problems.push(...r.problems);
             const spec = m.parts[p];
-            parts.push({ name: p, required: spec.required, default: spec.default, when: spec.when ? whenText(spec.when) : null, addon: owners[p] ?? null, root: proot, items: r.items });
+            const files = (spec.files ?? []).map((f) => ({ url: f.url, sha256: f.sha256, platform: platformOf(f), to: f.to, state: !forHere(f) ? 'other platform' : cachedLinks(ap.files, [f]).missing.length ? 'missing' : 'ready' }));
+            parts.push({ name: p, required: spec.required, default: spec.default, when: spec.when ? whenText(spec.when) : null, addon: owners[p] ?? null, root: proot, items: r.items, files });
         }
     }
     finally {
@@ -109,7 +111,8 @@ function splitLine(level, line) {
     return x && x[1].includes('/') ? { level, file: x[1], message: x[2] ? `${x[2].trim()} ${x[3]}` : x[3] } : { level, file: null, message: line };
 }
 const MANIFEST_KEYS = new Set(['name', 'version', 'options', 'parts', 'env', 'addon']);
-const PART_KEYS = new Set(['required', 'default', 'when']);
+const PART_KEYS = new Set(['required', 'default', 'when', 'files']);
+const FILE_KEYS = new Set(['url', 'sha256', 'os', 'arch', 'to']);
 const OPTION_KEYS = new Set(['type', 'default', 'label']);
 /** manifest 의 모르는 칸 — 오타는 형식이 조용히 무시한다 */
 function manifestWarnings(dir, prefix) {
@@ -126,8 +129,12 @@ function manifestWarnings(dir, prefix) {
     unknown(Object.keys(j), MANIFEST_KEYS, '');
     if (isObj(j.parts))
         for (const [p, v] of Object.entries(j.parts))
-            if (isObj(v))
+            if (isObj(v)) {
                 unknown(Object.keys(v), PART_KEYS, `parts.${p}.`);
+                if (Array.isArray(v.files))
+                    v.files.forEach((f, i) => { if (isObj(f))
+                        unknown(Object.keys(f), FILE_KEYS, `parts.${p}.files[${i}].`); });
+            }
     if (isObj(j.options))
         for (const [o, v] of Object.entries(j.options))
             if (isObj(v))
@@ -381,8 +388,10 @@ export function inspectText(r) {
     for (const p of r.parts) {
         const tags = [p.required ? 'required' : !p.default ? 'off by default' : null, p.when ? `when ${p.when}` : null, p.addon ? `addon ${p.addon}` : null].filter(Boolean);
         lines.push(`part ${p.name}${tags.length ? ` (${tags.join(', ')})` : ''}`);
-        if (!p.items.length)
+        if (!p.items.length && !p.files.length)
             lines.push('  (empty)');
+        for (const f of p.files)
+            lines.push(`  ${'external'.padEnd(11)} ${[typeof f.to === 'string' ? f.to : Object.values(f.to).join(', '), f.platform, f.state, f.url].join('  ')}`);
         for (const i of p.items)
             lines.push(`  ${i.kind.padEnd(11)} ${[i.name.padEnd(width), i.detail && cut(i.detail, 40), i.description && cut(i.description), i.only && `(${i.only} only)`, i.file, i.variants && `+ ${i.variants.map((v) => path.posix.basename(v.file)).join(', ')}`].filter(Boolean).join('  ')}`);
     }

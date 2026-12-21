@@ -150,6 +150,7 @@ const HELP = `slcode-plugin ${PLUGIN_VERSION} — slcode 플러그인을 설치�
                                  slcode-plugin.json(애드온은 slcode-addon.json)이 있는 원본 폴더를 설치한다. 같은 내용이면 아무것도 하지 않는다
                                  https://github.com/<owner>/<repo>[/tree/<브랜치·태그>[/<하위 폴더>]] 는 git 으로 받아 설치한다
                                  고장 난 부분(깨진 훅 등)은 빼고 설치한다. --strict 면 inspect 에 오류가 있을 때 설치하지 않는다
+                                 manifest 의 외부 파일(parts.<part>.files)은 이 머신 것만 받아 sha256 으로 확인한다. 다르거나 받지 못하면 설치하지 않는다
   update <name> [--strict]       설치할 때 준 폴더나 주소에서 다시 가져온다. 같은 내용이면 아무것도 하지 않는다
   remove <name> [--cascade]      설치와 설정, export 를 지운다 (없어도 성공). 의존하는 애드온이 있으면 --cascade 로 함께 지운다
   set <name> <part>=on|off <option>=<value> ...

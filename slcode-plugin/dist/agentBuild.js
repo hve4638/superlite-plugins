@@ -8,6 +8,17 @@ import { randomUUID } from 'node:crypto';
 import { buildId, commandFiles, COMMANDS_DIR, frontmatter, mcpError, mcpTransport, parseAliases, partLost, partRoot, valuesString, walk } from './agentFormat.js';
 import { COMMAND_NAME } from './hookApi.js';
 import { buildPartCommands, buildPartHooks, CODEX_EVENTS, partCommandHooks } from './agentHooks.js';
+import { cachedLinks, forHere, linkFile } from './externalFiles.js';
+/** 받지 못한 것(esbuild·외부 파일)이 있어 add·set 때 다시 만들어 볼 빌드인가 */
+export const incomplete = (r) => !!r.toolMissing || !!r.external?.missing.length;
+/** part 의 외부 파일 중 이 머신 것을 캐시에서 찾는다 — 놓을 것은 put 으로, 없는 것은 missing 에 */
+function externalFiles(m, part, filesDir, missing, put) {
+    const x = cachedLinks(filesDir, (m.parts[part].files ?? []).filter(forHere));
+    for (const l of x.links)
+        put(l.rel, l.from, l.id);
+    missing.push(...x.missing.map((t) => `${part}: ${t}`));
+}
+const externalReport = (placed, missing) => (placed.length || missing.length ? { external: { placed: Object.fromEntries(placed), missing } } : {});
 /** 빌드 폴더 안의 이름들 — build/<식별자>/ 아래. codexArgs 는 Codex 빌드의 app-server 인자(-c mcp_servers…).
  *  codexMcp·codexHooks 는 Codex export 가 플러그인의 .mcp.json·hooks/hooks.json 으로 쓴다 — slcode 의 Codex 세션은 쓰지 않는다 */
 export const BUILD_FILES = { report: 'report.json', instructions: 'instructions.md', settings: 'session.json', codexArgs: 'codex-args.json', codexMcp: 'codex-mcp.json', codexHooks: 'codex-hooks.json', scripts: 'scripts.json', commands: 'commands.json' };
@@ -21,12 +32,19 @@ catch {
 const RAW = 'raw/claude/';
 /** Codex 가 timeout 을 3초로 줄이는(그때마다 경고를 내는) 이벤트 — Codex 빌드가 미리 3초로 맞춘다 (Codex 문서 hooks.md, 0.165 실측) */
 const CODEX_SHORT = new Set(['SessionEnd', 'Interrupt']);
-/** src(설치한 원본)의 켠 part 를 out 에 Claude 빌드로 쓴다 — out/claude/<이름>/ (플러그인 폴더), instructions.md, session.json(있으면), report.json. tools 는 esbuild 캐시 폴더 */
-export function buildClaude(src, m, r, id, out, tools = '') {
+/** src(설치한 원본)의 켠 part 를 out 에 Claude 빌드로 쓴다 — out/claude/<이름>/ (플러그인 폴더), instructions.md, session.json(있으면), report.json. tools 는 esbuild 캐시 폴더, filesDir 는 외부 파일 캐시 */
+export function buildClaude(src, m, r, id, out, tools, filesDir) {
     const report = { harness: 'claude', name: m.name, version: m.version, build: id, values: valuesString(r), parts: [], instructions: { used: [], skipped: [] }, overridden: [], dropped: [], lost: [], scripts: { built: [], failed: [], warnings: [] }, commands: { built: [], failed: [], warnings: [] } };
     const scripts = [];
     const commands = [];
     const files = new Map();
+    const put = (rel, abs, part, ext) => {
+        const prev = files.get(rel);
+        if (prev)
+            report.overridden.push(`${rel} (${prev.part} → ${part})`);
+        files.set(rel, { abs, part, ...(ext ? { ext } : {}) });
+    };
+    const missing = [];
     const hooks = {};
     const mcp = {};
     let manifestJson = {};
@@ -128,20 +146,23 @@ export function buildClaude(src, m, r, id, out, tools = '') {
                 settings = { j, part };
                 continue;
             }
-            const prev = files.get(rel);
-            if (prev)
-                report.overridden.push(`${rel} (${prev.part} → ${part})`);
-            files.set(rel, { abs, part });
+            put(rel, abs, part);
         }
+        externalFiles(m, part, filesDir, missing, (rel, from, ext) => put(rel, from, part, ext));
     }
     const plugin = path.join(out, 'claude', m.name);
     fs.mkdirSync(path.join(plugin, '.claude-plugin'), { recursive: true });
-    for (const [rel, { abs }] of files) {
+    for (const [rel, { abs, ext }] of files) {
         const to = path.join(plugin, rel);
+        if (ext) {
+            linkFile(abs, to);
+            continue;
+        }
         fs.mkdirSync(path.dirname(to), { recursive: true });
         fs.copyFileSync(abs, to);
         fs.chmodSync(to, fs.statSync(abs).mode & 0o777); // bin/ 의 실행 비트
     }
+    Object.assign(report, externalReport([...files].flatMap(([rel, f]) => (f.ext ? [[rel, f.ext]] : [])), missing));
     for (const rel of files.keys()) {
         const s = SKILL_MD.exec(rel);
         if (!s)
@@ -175,17 +196,19 @@ export function buildClaude(src, m, r, id, out, tools = '') {
  *  훅·raw/ 는 slcode 의 Codex 세션에 싣지 않는다(report.lost). Codex 는 경로 변수를 모르므로 모든 텍스트 파일·지시문·MCP 정의에서 ${CLAUDE_PLUGIN_ROOT} 는 root,
  *  ${CLAUDE_PLUGIN_DATA} 는 data 로 바꾼다 — root 는 그 플러그인 폴더가 놓일 경로다(세션 빌드는 rename 뒤의 빌드 폴더/codex, export 는 export 링크).
  *  Codex export 용으로 codex-mcp.json(이름을 바꾼 서버)과 codex-hooks.json(command 훅 중 Codex 가 받는 이벤트, ${slcode.vars.harness} 는 codex)도 쓴다 */
-export function buildCodex(src, m, r, id, out, root, data) {
+export function buildCodex(src, m, r, id, out, root, data, filesDir) {
     const report = { harness: 'codex', name: m.name, version: m.version, build: id, values: valuesString(r), parts: [], instructions: { used: [], skipped: [] }, overridden: [], dropped: [], lost: [] };
     const sub = (t) => t.replaceAll('${CLAUDE_PLUGIN_ROOT}', root).replaceAll('${CLAUDE_PLUGIN_DATA}', data);
     const deep = (v) => typeof v === 'string' ? sub(v) : Array.isArray(v) ? v.map(deep) : isObj(v) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, deep(x)])) : v;
     const files = new Map();
-    const put = (rel, part, body, mode = 0o644) => {
+    const putEntry = (rel, e) => {
         const prev = files.get(rel);
         if (prev)
-            report.overridden.push(`${rel} (${prev.part} → ${part})`);
-        files.set(rel, { part, body, mode });
+            report.overridden.push(`${rel} (${prev.part} → ${e.part})`);
+        files.set(rel, e);
     };
+    const put = (rel, part, body, mode = 0o644) => putEntry(rel, { part, body, mode });
+    const missing = [];
     const mcp = {};
     const hooks = {}, hooksExcluded = [];
     const instr = [];
@@ -260,6 +283,7 @@ export function buildCodex(src, m, r, id, out, root, data) {
             const body = fs.readFileSync(abs);
             put(rel, part, body.includes(0) ? body : Buffer.from(sub(body.toString('utf8'))), fs.statSync(abs).mode & 0o777); // NUL 이 있으면 바이너리로 보고 그대로
         }
+        externalFiles(m, part, filesDir, missing, (rel, from, id) => putEntry(rel, { part, link: { from, id } }));
     }
     for (const [folder, text] of skillTexts)
         for (const alias of aliasesToBuild(text, folder, (a) => [...files.keys()].some((f) => f.startsWith(`skills/${a}/`)), report)) {
@@ -271,12 +295,17 @@ export function buildCodex(src, m, r, id, out, root, data) {
             files.set(`skills/${alias}/SKILL.md`, { part, body: Buffer.from(s.md), mode: 0o644 });
             files.set(`skills/${alias}/agents/openai.yaml`, { part, body: Buffer.from(s.yaml), mode: 0o644 }); // 원본의 agents/openai.yaml 을 덮어 항상 숨긴다
         }
-    for (const [rel, { body, mode }] of files) {
+    for (const [rel, e] of files) {
         const to = path.join(out, 'codex', rel);
+        if (e.link) {
+            linkFile(e.link.from, to);
+            continue;
+        }
         fs.mkdirSync(path.dirname(to), { recursive: true });
-        fs.writeFileSync(to, body);
-        fs.chmodSync(to, mode); // bin/ 의 실행 비트
+        fs.writeFileSync(to, e.body);
+        fs.chmodSync(to, e.mode); // bin/ 의 실행 비트
     }
+    Object.assign(report, externalReport([...files].flatMap(([rel, e]) => (e.link ? [[rel, e.link.id]] : [])), missing));
     // MCP 는 app-server 인자로 — 서버 이름은 Claude 도구 이름과 같은 plugin_<플러그인>_<서버>. 못 받는 연결 방식은 위에서 뺐다(mcpError).
     // Codex 로 옮기지 않는 칸(headersHelper·oauth 등)과 경로 변수 밖의 ${VAR} 는 report.lost 에 적는다 — export 가 보인다. 메우는 것은 Codex 호환 일이다(ticket plugin-compat-grade)
     const args = [];
@@ -373,16 +402,17 @@ export function ensureBuild(buildDir, src, m, r, hash, harness = 'claude', retry
         fs.utimesSync(dir, now, now);
     }
     catch { } }; // 정리 유예를 새로 센다
-    if (isObj(have) && !(retry && have.toolMissing)) {
+    if (isObj(have) && !(retry && incomplete(have))) {
         touch();
         return { id, dir, report: have };
     }
     fs.mkdirSync(buildDir, { recursive: true });
     const tmp = path.join(buildDir, `.tmp-${randomUUID().slice(0, 8)}`);
-    // Codex 빌드의 데이터 폴더는 build/ 옆 data/<이름>, esbuild 캐시는 tools/ (agentPaths)
-    const report = harness === 'codex' ? buildCodex(src, m, r, id, tmp, path.join(dir, 'codex'), path.join(path.dirname(buildDir), 'data', m.name)) : buildClaude(src, m, r, id, tmp, path.join(path.dirname(buildDir), 'tools'));
-    if (isObj(have)) { // toolMissing 이던 빌드 — 이번에도 못 받았으면 있던 것을, 받았으면 바꿔 놓는다(세션 링크는 같은 경로를 가리킨다)
-        if (report.toolMissing) {
+    // Codex 빌드의 데이터 폴더는 build/ 옆 data/<이름>, esbuild 캐시는 tools/, 외부 파일 캐시는 files/ (agentPaths)
+    const agentDir = path.dirname(buildDir), filesDir = path.join(agentDir, 'files');
+    const report = harness === 'codex' ? buildCodex(src, m, r, id, tmp, path.join(dir, 'codex'), path.join(agentDir, 'data', m.name), filesDir) : buildClaude(src, m, r, id, tmp, path.join(agentDir, 'tools'), filesDir);
+    if (isObj(have)) { // 받지 못한 것이 있던 빌드 — 이번에도 못 받았으면 있던 것을, 받았으면 바꿔 놓는다(세션 링크는 같은 경로를 가리킨다)
+        if (incomplete(report)) {
             fs.rmSync(tmp, { recursive: true, force: true });
             touch();
             return { id, dir, report: have };
