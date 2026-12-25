@@ -134,7 +134,7 @@ export function buildPartHooks(pdir, part, j, out, scripts, harness = 'claude', 
     return r;
 }
 /** part 하나의 명령들을 out/commands/ 에 묶어 commands 에 더한다. failed 는 묶거나 싣지 못한 것과 사유, missing 은 esbuild 를 받지 못한 사유 */
-export function buildPartCommands(pdir, part, files, out, commands, tools = '') {
+export function buildPartCommands(pdir, part, files, out, commands, tools = '', harness) {
     const r = { failed: [], warnings: [], missing: null };
     for (const { name, file } of files) {
         const src = `${part}/${file}`;
@@ -153,7 +153,7 @@ export function buildPartCommands(pdir, part, files, out, commands, tools = '') 
             r.failed.push(`${src}: ${err}`);
             continue;
         }
-        const l = listCommand(path.join(out, js));
+        const l = listCommand(path.join(out, js), harness);
         if (!l.def) {
             fs.rmSync(path.join(out, js), { force: true });
             r.failed.push(`${src}: ${l.error}`);
@@ -165,8 +165,8 @@ export function buildPartCommands(pdir, part, files, out, commands, tools = '') 
     return r;
 }
 /** 묶은 COMMAND 파일을 따로 띄운 node 에서 한 번 실어 검사한다 */
-export function listCommand(file) {
-    const p = spawnSync(process.execPath, [WORKER_FILE, '--list-command', file], { encoding: 'utf8', timeout: LIST_MS, cwd: path.dirname(file), windowsHide: true });
+export function listCommand(file, harness = 'claude') {
+    const p = spawnSync(process.execPath, [WORKER_FILE, '--list-command', file, harness], { encoding: 'utf8', timeout: LIST_MS, cwd: path.dirname(file), windowsHide: true });
     try {
         const j = JSON.parse(p.stdout.trim().split('\n').pop());
         return { def: j.def, error: j.error, warnings: j.warnings ?? [] };

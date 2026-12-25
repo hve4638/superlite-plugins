@@ -453,24 +453,29 @@ export function checkRegs(raw, methods, matchers) {
     }
     return { regs, errors };
 }
-/** 목록 모드 — `node hookWorker.js --list <묶은 스크립트> <harness>` 가 그 하네스의 slcode.vars 로 실어 등록(event·matcher·timeout·failClosed, 검사 전)을 JSON 한 줄로 낸다. 빌드가 export 의 hooks.json 을 만들 때 */
-/** 명령 목록 모드 — `node hookWorker.js --list-command <묶은 COMMAND 파일>` 이 실어 검사한 결과(description·argumentHint·timeout·complete 유무)를 JSON 한 줄로 낸다 */
-async function listCommand(js) {
-    const l = await loadScript(js, { harness: 'claude' }, () => { }, 'command');
+/** 명령 목록 모드 — `node hookWorker.js --list-command <묶은 COMMAND 파일> <harness>` 이 실어 검사한 결과(description·argumentHint·timeout·complete 유무)를 JSON 한 줄로 낸다 */
+async function listCommand(js, harness) {
+    const l = await loadScript(js, { harness }, () => { }, 'command');
     const k = l.error ? { def: null, error: l.error, warnings: [] } : checkCommand(l.cmds, l.regs.length);
     const d = k.def;
     process.stdout.write(`${JSON.stringify({ error: k.error, warnings: k.warnings, def: d && { description: d.description, argumentHint: d.argumentHint ?? '', timeout: d.timeout ?? null, complete: typeof d.complete === 'function' } })}\n`);
     process.exit(0);
 }
-if (isMainThread && process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url) && process.argv[2] === '--list-command' && process.argv[3])
-    void listCommand(process.argv[3]);
+/** 목록 모드 — `node hookWorker.js --list <묶은 스크립트> <harness>` 가 그 하네스의 slcode.vars 로 실어 등록(event·matcher·timeout·failClosed, 검사 전)을 JSON 한 줄로 낸다. 빌드가 export 의 hooks.json 을 만들 때 */
 async function list(js, harness) {
     const l = await loadScript(js, { harness }, () => { });
     const regs = l.regs.map(({ event, opts, cb }) => ({ event, opts: { matcher: opts.matcher, timeout: opts.timeout, failClosed: opts.failClosed }, cb: typeof cb === 'function' ? 'function' : typeof cb }));
     process.stdout.write(`${JSON.stringify({ regs, error: l.error, warnings: l.warnings })}\n`);
     process.exit(0); // 스크립트가 띄운 타이머 등을 기다리지 않는다
 }
-if (isMainThread && process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url) && process.argv[2] === '--list' && process.argv[3] && (process.argv[4] === 'claude' || process.argv[4] === 'codex'))
-    void list(process.argv[3], process.argv[4]);
+if (isMainThread && process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+    const [, , mode, js, harness] = process.argv;
+    if (js && (harness === 'claude' || harness === 'codex')) {
+        if (mode === '--list-command')
+            void listCommand(js, harness);
+        if (mode === '--list')
+            void list(js, harness);
+    }
+}
 if (!isMainThread && parentPort && workerData?.slcodeHooks)
     main(workerData, parentPort);

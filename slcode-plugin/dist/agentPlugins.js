@@ -508,7 +508,7 @@ export async function scriptWarnings(name, build, stateDir) {
     const m = config.plugins[name] ? assemble(ap, name, config.plugins[name], config.addons).m : null;
     const file = (s) => path.join(m ? partRoot(inst, m, s.split('/')[0]) : inst, s); // "<part>/<경로>" — 애드온 part 는 애드온 폴더에 있다
     const c = await checkScripts(sc.built.map(file), ['claude', 'codex'], stateDir ?? defaultStateDir(), inst);
-    // 명령은 slcode 의 Claude 세션에서만 돈다 — claude 표로만 본다
+    // 명령 API 는 두 하네스가 같아 한 번만 검사한다
     const k = await checkScripts(cm.built.map(file), ['claude'], stateDir ?? defaultStateDir(), inst);
     const skipped = c.skipped ?? k.skipped;
     if (skipped)

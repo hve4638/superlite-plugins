@@ -124,6 +124,8 @@ export function exportBuild(ap, name, e, h, env) {
             addScriptHooks(ap, bdir, plugin, h, hooks);
         }
         else {
+            for (const src of base.commands?.built ?? [])
+                excluded.push(`${path.posix.dirname(src)}: slcode command (slcode sessions only)`);
             // 경로 변수를 export 링크·data/<이름> 으로 바꿔 다시 빌드한다 — 세션 빌드의 것은 빌드 폴더를 가리킨다
             buildCodex(inst, m, resolveValues(m, [s.values]), id, tmp, exportLink(ap, h, name), path.join(ap.data, name), ap.files);
             fs.mkdirSync(path.join(ap.data, name), { recursive: true, mode: 0o700 });

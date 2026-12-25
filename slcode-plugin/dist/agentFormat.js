@@ -9,7 +9,7 @@ export const MANIFEST = 'slcode-plugin.json';
 /** 애드온의 manifest (ticket slcode-plugin-addon) — 파일 이름이 다르므로 옛 사본은 add 를 "no slcode-plugin.json" 으로 거절한다. slcode-plugin.json 에 addon 칸만 더하면 옛 사본이 독립 플러그인으로 설치한다(0.3.0·0.4.0 실측) */
 export const ADDON_MANIFEST = 'slcode-addon.json';
 /** 빌드기 판 — 빌드 결과가 달라지는 변경이면 올린다. 빌드 식별자에 들어가 옛 빌드를 다시 쓰지 않게 한다 */
-export const BUILDER = 9; // 2: slcode 형식 hooks.json·js/ts 훅 묶기 (slcode-agent-plugin-hooks). 3: command 의 ${slcode.vars.harness}, Codex 빌드의 codex-mcp.json·codex-hooks.json (slcode-agent-plugin-export). 4: slcode/api 묶기·하네스별 등록 목록, export 판의 js/ts 훅 (slcode-agent-plugin-script-portable). 5: export 훅 명령은 상태 폴더의 고정 런처 (slcode-plugin-split). 6: commands/ 는 플러그인 폴더에서 빼고 commands.json·묶은 명령 (slcode-agent-plugin-command). 7: skill 별칭 폴더 (slcode-plugin-skill-alias). 8: 바깥 .mcp.json 의 stdio·http 아닌 서버를 빼고, Codex 빌드가 옮기지 않는 MCP 칸을 lost 에 (plugin-compat-grade). 9: 외부 파일 parts.<part>.files 를 캐시에서 하드링크 (plugin-external-files)
+export const BUILDER = 10; // 2: slcode 형식 hooks.json·js/ts 훅 묶기 (slcode-agent-plugin-hooks). 3: command 의 ${slcode.vars.harness}, Codex 빌드의 codex-mcp.json·codex-hooks.json (slcode-agent-plugin-export). 4: slcode/api 묶기·하네스별 등록 목록, export 판의 js/ts 훅 (slcode-agent-plugin-script-portable). 5: export 훅 명령은 상태 폴더의 고정 런처 (slcode-plugin-split). 6: commands/ 는 플러그인 폴더에서 빼고 commands.json·묶은 명령 (slcode-agent-plugin-command). 7: skill 별칭 폴더 (slcode-plugin-skill-alias). 8: 바깥 .mcp.json 의 stdio·http 아닌 서버를 빼고, Codex 빌드가 옮기지 않는 MCP 칸을 lost 에 (plugin-compat-grade). 9: 외부 파일 parts.<part>.files 를 캐시에서 하드링크 (plugin-external-files). 10: Codex 세션 명령 (slcode-plugin-command-vendors)
 /** slcode 가 띄우는 하네스 — 빌드·호환 등급·하네스별 빠지는 것을 이 하네스마다 본다 */
 export const HARNESSES = ['claude', 'codex'];
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -345,7 +345,7 @@ function rawLost(dir, part, add) {
         add(['claude', 'codex'], 'raw/pi');
 }
 /** part 하나에서 하네스 빌드가 빼는 것 — report.json 의 lost, export 가 보이는 excluded 의 바탕이다. 항목은 "<part>/<경로>[: 사유]".
- *  raw/ 밖에 명령·훅·Claude 전용 skill 필드처럼 slcode 가 아직 Codex 에 맞추지 못한 것도 적는다 — 이것들은 호환 등급에 넣지 않는다(compat) */
+ *  raw/ 밖에 훅·Claude 전용 skill 필드처럼 slcode 가 아직 Codex 에 맞추지 못한 것도 적는다 — 이것들은 호환 등급에 넣지 않는다(compat) */
 export function partLost(dir, part) {
     const lost = { claude: [], codex: [] };
     const p = path.join(dir, part);
@@ -366,8 +366,6 @@ export function partLost(dir, part) {
             if (exists(path.join(p, base, f)) && !isObj(parseJson(path.join(p, base, f))))
                 add(users, `${base}${f}: broken JSON`);
     }
-    for (const c of commandFiles(dir, part).commands)
-        add(['codex'], `commands/${c.name}: slcode command (slcode Claude sessions only)`);
     rawLost(dir, part, add);
     for (const r of walk(p, 'skills')) {
         const s = /^skills\/([^/]+)\/SKILL\.md$/.exec(r);

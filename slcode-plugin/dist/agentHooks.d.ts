@@ -50,13 +50,13 @@ export type CommandEntry = {
 export declare function buildPartCommands(pdir: string, part: string, files: {
     name: string;
     file: string;
-}[], out: string, commands: CommandEntry[], tools?: string): {
+}[], out: string, commands: CommandEntry[], tools?: string, harness?: ListHarness): {
     failed: string[];
     warnings: string[];
     missing: string | null;
 };
 /** 묶은 COMMAND 파일을 따로 띄운 node 에서 한 번 실어 검사한다 */
-export declare function listCommand(file: string): {
+export declare function listCommand(file: string, harness?: ListHarness): {
     def: Omit<CommandEntry, 'name' | 'src' | 'js'> | null;
     error: string | null;
     warnings: string[];

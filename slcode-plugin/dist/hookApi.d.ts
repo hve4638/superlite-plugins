@@ -157,7 +157,7 @@ export type CommandCall = {
     session: CommandSession;
     state: HookState;
     exec(cmd: string, args?: string[], opts?: ExecOptions): Promise<ExecResult>;
-    /** 보관했다가 다음 턴에 UserPromptSubmit 훅 컨텍스트로 한 번 붙는다(사용자 글 앞인지 뒤인지는 모델에 따라 다르다). 같은 명령을 다시 성공시키면 앞의 보관분을 바꾼다(context 없이 성공하면 지운다) */
+    /** 보관했다가 다음 턴에 한 번 붙인다. Claude 는 UserPromptSubmit 훅으로 전달하고 Codex 는 다음 사용자 입력 앞에 붙인다. 같은 명령을 다시 성공시키면 앞의 보관분을 바꾼다(context 없이 성공하면 지운다) */
     context(text: string): CommandCall;
     /** 사용자에게만 보이는 줄 — look 은 훅의 message 와 같다 */
     message(text: string, look?: MessageLook): CommandCall;

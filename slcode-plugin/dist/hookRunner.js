@@ -5,7 +5,7 @@
 // worker 는 세션마다(core 가 세션 프로세스다) — 다시 싣기로 빌드가 바뀐 플러그인만 다시 띄운다.
 // export 한 Claude·Codex 의 세션 중간 프로세스(hookBroker)도 이것을 쓴다 — stateFile·dirOf·aliases 를 주고 run() 으로 이벤트를 넣는다 (ticket slcode-agent-plugin-script-portable).
 // 명령 (ticket slcode-agent-plugin-command): 빌드의 commands.json 에 적힌 COMMAND 파일도 같은 worker 에 싣는다 — runCommand 가 run 을 부르고, 낸 컨텍스트는 세션 폴더의
-// agent-command-context.json 에 보관했다가 다음 주 에이전트 UserPromptSubmit 결과에 합친다(열 때 SessionStart 것 → 명령 보관분 → 그 턴의 훅 결과). complete 는 플러그인마다
+// agent-command-context.json 에 보관했다가 Claude 는 UserPromptSubmit 결과에, Codex 는 다음 사용자 입력 앞에 붙인다. complete 는 플러그인마다
 // 따로 띄운 worker(role complete, 처음 부를 때)가 저장된 상태의 사본으로 돈다 — 플러그인마다 한 번에 하나, 기다리는 것은 최신 하나만, 늦으면 그 worker 만 내린다.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -365,6 +365,9 @@ export class HookRunner {
             if (m.t === 'ready') {
                 clearTimeout(timer);
                 settle(m.regs);
+                // Codex 명령 worker 도 준비 신호를 보내지만, 등록한 훅과 로드 오류가 없으면 기록할 일이 없다.
+                if (this.opts.harness === 'codex' && !m.regs.length && !m.errors.length)
+                    return;
                 this.opts.emit({ kind: 'agent.hook', phase: 'ready', plugin: p.name, callbacks: m.regs.map((r) => ({ event: r.event, matcher: r.matcher, src: r.src })), errors: m.errors });
             }
             else if (m.t === 'done') {

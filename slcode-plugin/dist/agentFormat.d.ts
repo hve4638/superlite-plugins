@@ -2,7 +2,7 @@ export declare const MANIFEST = "slcode-plugin.json";
 /** 애드온의 manifest (ticket slcode-plugin-addon) — 파일 이름이 다르므로 옛 사본은 add 를 "no slcode-plugin.json" 으로 거절한다. slcode-plugin.json 에 addon 칸만 더하면 옛 사본이 독립 플러그인으로 설치한다(0.3.0·0.4.0 실측) */
 export declare const ADDON_MANIFEST = "slcode-addon.json";
 /** 빌드기 판 — 빌드 결과가 달라지는 변경이면 올린다. 빌드 식별자에 들어가 옛 빌드를 다시 쓰지 않게 한다 */
-export declare const BUILDER = 9;
+export declare const BUILDER = 10;
 /** slcode 가 띄우는 하네스 — 빌드·호환 등급·하네스별 빠지는 것을 이 하네스마다 본다 */
 export declare const HARNESSES: readonly ["claude", "codex"];
 export type Harness = (typeof HARNESSES)[number];
@@ -88,7 +88,7 @@ export declare function mcpTransport(def: unknown): string;
  *  (ticket plugin-compat-grade, 사용자 결정 2026-12-12). sse 같은 Claude 전용 서버는 raw/claude/.mcp.json 에 둔다 — 그러면 그 플러그인은 partial 이다 */
 export declare function mcpError(def: unknown): string | null;
 /** part 하나에서 하네스 빌드가 빼는 것 — report.json 의 lost, export 가 보이는 excluded 의 바탕이다. 항목은 "<part>/<경로>[: 사유]".
- *  raw/ 밖에 명령·훅·Claude 전용 skill 필드처럼 slcode 가 아직 Codex 에 맞추지 못한 것도 적는다 — 이것들은 호환 등급에 넣지 않는다(compat) */
+ *  raw/ 밖에 훅·Claude 전용 skill 필드처럼 slcode 가 아직 Codex 에 맞추지 못한 것도 적는다 — 이것들은 호환 등급에 넣지 않는다(compat) */
 export declare function partLost(dir: string, part: string): Record<Harness, string[]>;
 export declare const COMMANDS_DIR = "commands";
 /** part 하나의 명령 파일 — file 은 part 기준 경로. COMMAND 파일이 없는 commands/ 아래 폴더(공용 코드 등)는 명령이 아니다.

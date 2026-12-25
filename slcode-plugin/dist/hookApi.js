@@ -33,7 +33,7 @@ export const CODEX_METHODS = {
     SubagentStart: METHODS.SubagentStart.filter((m) => m !== 'stop'),
 };
 // ---- 명령 (ticket slcode-agent-plugin-command, 착수 결정 TICKET.md 2026-11-02) — part 의 commands/<이름>/COMMAND.ts(.js) 하나가 명령 하나다. 이름은 폴더 이름.
-// 사용자가 slcode 입력창에서 `/<이름> <인자>`(겹치면 `/<플러그인>:<이름>`)를 치면 턴 없이 run 이 돈다. slcode 의 Claude 세션 전용 — export 판·Codex 세션에는 없다.
+// 사용자가 slcode 입력창에서 `/<이름> <인자>`(겹치면 `/<플러그인>:<이름>`)를 치면 턴 없이 run 이 돈다. slcode 의 Claude·Codex 세션에서 쓴다. export 판에는 없다.
 /** 명령 이름 — 폴더 이름. 소문자·숫자·- (대소문자를 가리지 않고 견준다) */
 export const COMMAND_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
 /** complete 가 돌려주는 후보의 상한 — 넘는 것은 버린다 */

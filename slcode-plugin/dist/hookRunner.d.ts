@@ -99,7 +99,7 @@ export type RunnerOpts = {
     dirOf?: (build: string) => string;
     /** 도구 이름 → matcher 가 함께 보는 별칭 (Codex: apply_patch 는 Edit·Write 로도 맞는다) */
     aliases?: Record<string, readonly string[]>;
-    /** 콜백을 돌리는 하네스 — 스크립트의 slcode.vars.harness. 기본 claude(slcode 세션) */
+    /** 콜백을 돌리는 하네스 — 스크립트의 slcode.vars.harness. 기본 claude */
     harness?: 'claude' | 'codex';
     /** 세션 인자 — hook.session.params (ticket slcode-agent-plugin-part-when). slcode core 가 주고, export 의 중간 프로세스는 주지 않는다({}) */
     params?: Record<string, string>;
@@ -125,7 +125,7 @@ export declare class HookRunner {
     constructor(opts: RunnerOpts);
     private saveHeld;
     /** 보관분을 꺼낸다(한 번만) — 기록(attached)을 내고 파일을 비운다 */
-    private takeHeld;
+    takeHeld(): string | null;
     /** 세션을 열 때(core 기동마다) SessionStart(source) 를 돌린다 — message 는 바로 기록(emit)으로 화면에 나가고, context·stop 은 들고 있다가
      *  첫 주 에이전트 UserPromptSubmit 결과 앞에 합친다. 터미널 Claude 가 열 때 SessionStart 를 돌려 message 를 바로 보이는 것과 맞춘다 (ticket slcode-session-open-notice, 사용자 2026-11-01).
      *  SDK(0.3.282~0.3.312 실측)는 새 세션·resume 때 options.hooks 의 SessionStart 를 부르지 않는다(/clear 때만). 고쳐져 SDK 가 startup·resume 으로 부르면
